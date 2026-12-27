@@ -9,7 +9,7 @@ const FIREBASE_CONFIG = {
   memberEmailDomain: "members.predatore.app"
 };
 
-const APP_VERSION = "2.3.0";
+const APP_VERSION = "2.4.0";
 const PAGE_LOADED_AT = Date.now();
 
 const STORAGE = {
@@ -1989,9 +1989,134 @@ function getHighlightBadgeMeta(fx) {
     top: { label: "👑 TOP", cls: "fx-ribbon-top" },
     featured: { label: "💎 NỔI BẬT", cls: "fx-ribbon-featured" },
     vip: { label: "⭐ VIP", cls: "fx-ribbon-vip" },
-    new: { label: "✨ MỚI", cls: "fx-ribbon-new" }
+    new: { label: "✨ MỚI", cls: "fx-ribbon-new" },
+    snowcap: { label: "⛄ TUYẾT ĐỌNG", cls: "fx-ribbon-snowcap" },
+    frozen: { label: "🧊 ĐÓNG BĂNG", cls: "fx-ribbon-frozen" },
+    hacker: { label: "💻 HACKER", cls: "fx-ribbon-hacker" },
+    lights: { label: "💡 ĐÈN NHÁY", cls: "fx-ribbon-lights" },
+    ac: { label: "❄️ 16°C MÁT", cls: "fx-ribbon-ac" },
+    tet: { label: "🧧 TẾT ĐẾN", cls: "fx-ribbon-tet" },
+    rgb: { label: "🌈 RGB", cls: "fx-ribbon-rgb" }
   };
   return meta[fx] || null;
+}
+
+const CARD_SKIN_KEYS = ["snowcap", "frozen", "hacker", "lights", "ac", "tet", "rgb"];
+
+function resolveSeasonCardSkin(season) {
+  const map = {
+    noel: "snowcap",
+    winter: "frozen",
+    tet: "tet",
+    summer: "ac",
+    meteor: "rgb",
+    midautumn: "lights",
+    halloween: "lights"
+  };
+  return map[season] || "none";
+}
+
+function getEffectiveCardSkin() {
+  if (!fxPrefs || !fxPrefs.cardFx) return "none";
+  const chosen = fxPrefs.cardSkin || "season";
+  if (chosen === "season") return resolveSeasonCardSkin(fxActiveTheme || getEffectiveSeason());
+  return CARD_SKIN_KEYS.includes(chosen) ? chosen : "none";
+}
+
+function buildCardSkinDecorHtml(skin) {
+  if (!skin || skin === "none") return "";
+  if (skin === "snowcap") {
+    return `
+      <div class="card-decor card-decor-snowcap" aria-hidden="true">
+        <svg viewBox="0 0 320 28" preserveAspectRatio="none" class="snowcap-svg">
+          <path d="M0,0 L320,0 L320,12 Q305,22 288,12 Q268,26 244,14 Q224,25 202,13 Q180,24 156,12 Q132,26 110,13 Q88,24 64,13 Q42,25 22,12 Q10,18 0,11 Z" fill="url(#snowGradCard)" />
+          <defs>
+            <linearGradient id="snowGradCard" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#ffffff" />
+              <stop offset="65%" stop-color="#e0f2fe" />
+              <stop offset="100%" stop-color="#bae6fd" stop-opacity="0.92" />
+            </linearGradient>
+          </defs>
+        </svg>
+        <span class="snow-drop sd-1"></span>
+        <span class="snow-drop sd-2"></span>
+        <span class="snow-drop sd-3"></span>
+      </div>`;
+  }
+  if (skin === "frozen") {
+    return `
+      <div class="card-decor card-decor-frozen" aria-hidden="true">
+        <svg class="ice-corner ice-tl" viewBox="0 0 64 64"><path d="M0,0 L48,0 L28,12 L34,26 L16,18 L10,44 L0,30 Z" fill="rgba(186,230,253,0.42)" stroke="rgba(224,242,254,0.85)" stroke-width="1.2"/><path d="M0,0 L22,22 M14,0 L18,14 M0,16 L12,18" stroke="#e0f2fe" stroke-width="1"/></svg>
+        <svg class="ice-corner ice-br" viewBox="0 0 64 64"><path d="M64,64 L14,64 L36,50 L28,36 L48,46 L54,20 L64,34 Z" fill="rgba(125,211,252,0.38)" stroke="rgba(224,242,254,0.82)" stroke-width="1.2"/></svg>
+        <div class="ice-icicles">
+          <i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+        <div class="ice-glint"></div>
+      </div>`;
+  }
+  if (skin === "hacker") {
+    return `
+      <div class="card-decor card-decor-hacker" aria-hidden="true">
+        <span class="hk-bracket hk-tl"></span>
+        <span class="hk-bracket hk-tr"></span>
+        <span class="hk-bracket hk-bl"></span>
+        <span class="hk-bracket hk-br"></span>
+        <span class="hk-scanline"></span>
+        <span class="hk-rain">01011001 10110100 01101110</span>
+        <span class="hk-tag">&gt; ROOT_ACCESS</span>
+      </div>`;
+  }
+  if (skin === "lights") {
+    const cols = ["#ff4d6d", "#fde047", "#38bdf8", "#4ade80", "#c084fc", "#fb923c", "#f472b6", "#2dd4bf"];
+    const bulbs = cols.map((c, i) => {
+      const left = 6 + i * 12.5;
+      const top = i % 2 === 0 ? 5 : 9;
+      return `<span class="cl-bulb" style="left:${left}%;top:${top}px;--bc:${c};--bd:${(1.1 + (i % 4) * 0.35).toFixed(2)}s;--bdel:-${(i * 0.2).toFixed(2)}s;"></span>`;
+    }).join("");
+    return `
+      <div class="card-decor card-decor-lights" aria-hidden="true">
+        <svg viewBox="0 0 320 18" preserveAspectRatio="none" class="cl-wire">
+          <path d="M0,2 Q40,14 80,6 Q120,16 160,6 Q200,15 240,6 Q280,14 320,3" fill="none" stroke="rgba(148,163,184,0.6)" stroke-width="1.4" />
+        </svg>
+        ${bulbs}
+      </div>`;
+  }
+  if (skin === "ac") {
+    return `
+      <div class="card-decor card-decor-ac" aria-hidden="true">
+        <div class="ac-unit">
+          <span class="ac-led">16°C</span>
+          <span class="ac-dot"></span>
+          <span class="ac-flap"></span>
+        </div>
+        <div class="ac-wind">
+          <i class="aw-1"></i>
+          <i class="aw-2"></i>
+          <i class="aw-3"></i>
+        </div>
+        <div class="ac-mist"></div>
+      </div>`;
+  }
+  if (skin === "tet") {
+    return `
+      <div class="card-decor card-decor-tet" aria-hidden="true">
+        <svg class="tet-banh-chung" viewBox="0 0 46 46" title="Bánh chưng Tết">
+          <rect x="4" y="4" width="38" height="38" rx="6" fill="#15803d" stroke="#166534" stroke-width="2" />
+          <rect x="8" y="8" width="30" height="30" rx="3" fill="#22c55e" fill-opacity="0.35" />
+          <path d="M4,17 L42,17 M4,29 L42,29 M17,4 L17,42 M29,4 L29,42" stroke="#fde047" stroke-width="2.2" />
+          <circle cx="17" cy="17" r="1.4" fill="#fef9c3" />
+          <circle cx="29" cy="29" r="1.4" fill="#fef9c3" />
+        </svg>
+        <div class="tet-firecracker">
+          <span class="fc-fuse"></span>
+          <span class="fc-row"><i class="fc-l"></i><i class="fc-r"></i></span>
+          <span class="fc-row"><i class="fc-l"></i><i class="fc-r"></i></span>
+          <span class="fc-row"><i class="fc-l"></i><i class="fc-r"></i></span>
+          <span class="fc-spark"></span>
+        </div>
+      </div>`;
+  }
+  return "";
 }
 
 function renderScripts() {
@@ -2008,6 +2133,7 @@ function renderScripts() {
 
   list = sortScriptsList(list, sort);
   const hlMap = computeScriptHighlightMap(scripts);
+  const globalSkin = getEffectiveCardSkin();
 
   const grid = $("scriptsGrid");
   if (!list.length) {
@@ -2022,10 +2148,14 @@ function renderScripts() {
     const fx = hlMap.get(s.id) || "";
     const fxMeta = getHighlightBadgeMeta(fx);
     const fxCardCls = fxMeta ? `card-fx-${fx}` : "";
+    const effectiveSkin = CARD_SKIN_KEYS.includes(fx) ? fx : globalSkin;
+    const skinCls = effectiveSkin && effectiveSkin !== "none" ? `card-skin-${effectiveSkin}` : "";
+    const skinDecorHtml = (typeof fxPrefs !== "undefined" && !fxPrefs.cardFx) ? "" : buildCardSkinDecorHtml(effectiveSkin);
     const fxRibbonHtml = fxMeta ? `<span class="card-fx-ribbon ${fxMeta.cls}">${fxMeta.label}</span>` : "";
     const tags = (s.tags || []).slice(0, 3).map((t) => `<span class="tag">#${esc(t)}</span>`).join("");
     return `
-      <article class="script-card ${fxCardCls}" data-id="${esc(s.id)}">
+      <article class="script-card ${fxCardCls} ${skinCls}" data-id="${esc(s.id)}">
+        ${skinDecorHtml}
         <div class="card-top">
           <div class="badge-row">
             ${fxRibbonHtml}
@@ -8702,13 +8832,15 @@ const FX_DEFAULTS = {
   speed: 1.0,
   themeTint: true,
   decor: true,
-  cardFx: true
+  cardFx: true,
+  cardSkin: "season" // season | none | snowcap | frozen | hacker | lights | ac | tet | rgb
 };
 
 let fxPrefs = { ...FX_DEFAULTS };
 let fxRafId = 0;
 let fxParticles = [];
 let fxMeteors = [];
+let fxFireworks = [];
 let fxActiveTheme = "none";
 let fxResizeTimer = null;
 
@@ -8773,34 +8905,64 @@ function renderSeasonDecor(theme) {
   let html = "";
   if (theme === "noel") {
     const colors = ["#ef4444", "#22c55e", "#facc15", "#38bdf8", "#f472b6", "#fb923c"];
-    const count = window.innerWidth <= 640 ? 12 : 22;
+    const count = window.innerWidth <= 640 ? 12 : 24;
     const bulbs = Array.from({ length: count }, (_, i) => {
       const c = colors[i % colors.length];
-      const dur = (1.6 + (i % 4) * 0.45).toFixed(2);
-      const delay = ((i % 5) * 0.35).toFixed(2);
-      return `<span class="season-light-bulb" style="--bulb-color:${c};--bulb-dur:${dur}s;--bulb-delay:-${delay}s;"></span>`;
+      const dur = (1.35 + (i % 4) * 0.4).toFixed(2);
+      const delay = ((i % 5) * 0.3).toFixed(2);
+      const drop = i % 2 === 0 ? 4 : 11;
+      return `<span class="season-light-bulb" style="--bulb-color:${c};--bulb-dur:${dur}s;--bulb-delay:-${delay}s;margin-top:${drop}px;"></span>`;
     }).join("");
-    html = `<div class="season-lights">${bulbs}</div>`;
+    html = `
+      <div class="season-wire-bar"></div>
+      <div class="season-lights">${bulbs}</div>
+      <span class="season-corner-emoji left-top" aria-hidden="true">🎄</span>
+      <span class="season-corner-emoji right-top" aria-hidden="true">🎅</span>
+      <div class="season-snow-ground"></div>
+    `;
   } else if (theme === "tet") {
     html = `
-      <span class="season-lantern" style="left:14px;--sway-dur:3.8s;">🏮</span>
-      <span class="season-lantern" style="right:14px;--sway-dur:4.4s;--sway-delay:-1.2s;">🏮</span>
+      <div class="season-tet-couplet left"><span>Chúc</span><span>Mừng</span><span>Năm</span><span>Mới</span></div>
+      <div class="season-tet-couplet right"><span>Vạn</span><span>Sự</span><span>Như</span><span>Ý</span></div>
+      <span class="season-lantern" style="left:16px;--sway-dur:3.4s;">🏮</span>
+      <span class="season-lantern" style="right:16px;--sway-dur:4.1s;--sway-delay:-1.2s;">🏮</span>
+      <div class="season-tet-corners">
+        <svg class="season-corner-bc" viewBox="0 0 60 60" aria-hidden="true">
+          <rect x="6" y="6" width="48" height="48" rx="8" fill="#15803d" stroke="#14532d" stroke-width="2.5"/>
+          <rect x="11" y="11" width="38" height="38" rx="4" fill="#22c55e" fill-opacity="0.32"/>
+          <path d="M6,22 L54,22 M6,38 L54,38 M22,6 L22,54 M38,6 L38,54" stroke="#fde047" stroke-width="3"/>
+          <circle cx="22" cy="22" r="2" fill="#fef9c3"/><circle cx="38" cy="38" r="2" fill="#fef9c3"/>
+        </svg>
+        <div class="season-corner-firecrackers" aria-hidden="true">
+          <span class="sfc-string">🧨</span>
+          <span class="sfc-glow"></span>
+        </div>
+      </div>
     `;
   } else if (theme === "midautumn") {
     html = `
-      <div class="season-moon"></div>
-      <span class="season-lantern" style="left:18px;--sway-dur:4.5s;">🏮</span>
-      <span class="season-lantern" style="left:82px;top:62px;font-size:1.45rem;--sway-dur:3.6s;--sway-delay:-1.5s;">🏮</span>
+      <div class="season-moon"><span class="moon-cloud c1"></span><span class="moon-cloud c2"></span></div>
+      <span class="season-lantern" style="left:18px;--sway-dur:4.4s;">🏮</span>
+      <span class="season-lantern" style="left:82px;top:64px;font-size:1.55rem;--sway-dur:3.5s;--sway-delay:-1.5s;">🏮</span>
+      <span class="season-lantern" style="right:18px;top:172px;font-size:1.4rem;--sway-dur:4.8s;--sway-delay:-0.8s;">⭐</span>
     `;
   } else if (theme === "summer") {
-    html = `<div class="season-sun-glow"></div>`;
+    html = `<div class="season-sun-glow"></div><div class="season-sun-rays"></div>`;
   } else if (theme === "winter") {
-    html = `<div class="season-frost-edge"></div>`;
+    html = `<div class="season-aurora"></div><div class="season-frost-edge"></div>`;
+  } else if (theme === "spring") {
+    html = `<div class="season-spring-canopy"></div>`;
+  } else if (theme === "autumn") {
+    html = `<div class="season-autumn-haze"></div>`;
   } else if (theme === "halloween") {
     html = `
+      <div class="season-blood-moon"></div>
       <span class="season-lantern" style="left:16px;--sway-dur:4.2s;">🎃</span>
       <span class="season-lantern" style="right:16px;--sway-dur:3.9s;--sway-delay:-0.9s;">🎃</span>
+      <div class="season-spooky-fog"></div>
     `;
+  } else if (theme === "meteor") {
+    html = `<div class="season-nebula"></div>`;
   }
 
   layer.innerHTML = html;
@@ -8919,38 +9081,49 @@ function drawSeasonParticle(ctx, p, timeSec) {
   ctx.save();
   ctx.globalAlpha = p.alpha;
   if (p.kind === 0) {
-    // Tuyết tròn mềm
+    // Tuyết tròn mềm có quầng sáng nhẹ
     ctx.fillStyle = p.color;
+    ctx.shadowColor = "rgba(224,242,254,0.85)";
+    ctx.shadowBlur = p.r > 4 ? 10 : 4;
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
     ctx.fill();
   } else if (p.kind === 1) {
-    // Bông tuyết 6 cánh
+    // Bông tuyết 6 cánh tinh xảo có nhánh nhỏ
     ctx.translate(p.x, p.y);
     ctx.rotate(p.rot);
     ctx.strokeStyle = p.color;
+    ctx.shadowColor = "#bae6fd";
+    ctx.shadowBlur = 8;
     ctx.lineWidth = 1.25;
     for (let i = 0; i < 6; i++) {
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(0, -p.r * 1.45);
+      ctx.lineTo(0, -p.r * 1.55);
+      ctx.moveTo(0, -p.r * 0.9);
+      ctx.lineTo(-p.r * 0.38, -p.r * 1.25);
+      ctx.moveTo(0, -p.r * 0.9);
+      ctx.lineTo(p.r * 0.38, -p.r * 1.25);
       ctx.stroke();
       ctx.rotate(Math.PI / 3);
     }
   } else if (p.kind === 2) {
-    // Hoa mai / Hoa đào 5 cánh
+    // Hoa mai / Hoa đào 5 cánh có nhụy rực
     ctx.translate(p.x, p.y);
     ctx.rotate(p.rot);
+    ctx.scale(1, 0.72 + 0.28 * Math.abs(Math.cos(timeSec * 1.8 + p.phase)));
     ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 6;
     for (let i = 0; i < 5; i++) {
       ctx.beginPath();
-      ctx.ellipse(0, -p.r * 0.62, p.r * 0.42, p.r * 0.62, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -p.r * 0.65, p.r * 0.44, p.r * 0.66, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.rotate((Math.PI * 2) / 5);
     }
     ctx.fillStyle = "#fef9c3";
     ctx.beginPath();
-    ctx.arc(0, 0, p.r * 0.25, 0, Math.PI * 2);
+    ctx.arc(0, 0, p.r * 0.28, 0, Math.PI * 2);
     ctx.fill();
   } else if (p.kind === 3) {
     // Đốm sáng / sao lấp lánh
@@ -8958,44 +9131,56 @@ function drawSeasonParticle(ctx, p, timeSec) {
     ctx.globalAlpha = p.alpha * twinkle;
     ctx.fillStyle = p.color;
     ctx.shadowColor = p.color;
-    ctx.shadowBlur = 10;
+    ctx.shadowBlur = 12;
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
     ctx.fill();
   } else if (p.kind === 4) {
-    // Cánh hoa anh đào
+    // Cánh hoa anh đào xoay 3D nhẹ
     ctx.translate(p.x, p.y);
     ctx.rotate(p.rot);
+    ctx.scale(0.55 + 0.45 * Math.abs(Math.sin(timeSec * 2.1 + p.phase)), 1);
     ctx.fillStyle = p.color;
+    ctx.shadowColor = "rgba(244,114,182,0.5)";
+    ctx.shadowBlur = 5;
     ctx.beginPath();
-    ctx.ellipse(0, 0, p.r * 0.95, p.r * 0.48, 0.3, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, p.r * 0.98, p.r * 0.52, 0.3, 0, Math.PI * 2);
     ctx.fill();
   } else if (p.kind === 5) {
-    // Lá thu / lá phong
+    // Lá thu / lá phong xoay 3D trong gió
     ctx.translate(p.x, p.y);
     ctx.rotate(p.rot);
+    ctx.scale(0.58 + 0.42 * Math.abs(Math.cos(timeSec * 1.6 + p.phase)), 1);
     ctx.fillStyle = p.color;
     ctx.beginPath();
-    ctx.moveTo(0, -p.r);
-    ctx.quadraticCurveTo(p.r * 0.95, -p.r * 0.1, 0, p.r);
-    ctx.quadraticCurveTo(-p.r * 0.95, -p.r * 0.1, 0, -p.r);
+    ctx.moveTo(0, -p.r * 1.1);
+    ctx.lineTo(p.r * 0.35, -p.r * 0.35);
+    ctx.lineTo(p.r * 1.05, -p.r * 0.25);
+    ctx.lineTo(p.r * 0.45, p.r * 0.22);
+    ctx.lineTo(p.r * 0.72, p.r * 0.85);
+    ctx.lineTo(0, p.r * 0.5);
+    ctx.lineTo(-p.r * 0.72, p.r * 0.85);
+    ctx.lineTo(-p.r * 0.45, p.r * 0.22);
+    ctx.lineTo(-p.r * 1.05, -p.r * 0.25);
+    ctx.lineTo(-p.r * 0.35, -p.r * 0.35);
+    ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,0.28)";
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.moveTo(0, -p.r * 0.65);
-    ctx.lineTo(0, p.r * 0.9);
-    ctx.stroke();
   } else if (p.kind === 6) {
-    // Bong bóng mùa hè
-    ctx.strokeStyle = p.color;
-    ctx.lineWidth = 1.25;
+    // Bong bóng mùa hè ánh cầu vồng
+    const grad = ctx.createRadialGradient(p.x - p.r * 0.3, p.y - p.r * 0.3, p.r * 0.1, p.x, p.y, p.r);
+    grad.addColorStop(0, "rgba(255,255,255,0.45)");
+    grad.addColorStop(0.7, "rgba(56,189,248,0.12)");
+    grad.addColorStop(1, "rgba(192,132,252,0.35)");
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = "rgba(186,230,253,0.8)";
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = "rgba(255,255,255,0.45)";
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
     ctx.beginPath();
-    ctx.arc(p.x - p.r * 0.32, p.y - p.r * 0.32, Math.max(1.2, p.r * 0.2), 0, Math.PI * 2);
+    ctx.arc(p.x - p.r * 0.32, p.y - p.r * 0.32, Math.max(1.3, p.r * 0.22), 0, Math.PI * 2);
     ctx.fill();
   } else if (p.kind === 7) {
     // Đèn lồng Trung Thu bay
@@ -9072,37 +9257,82 @@ function startSeasonCanvas(theme) {
 
     ctx.clearRect(0, 0, w, h);
 
-    // Mưa sao băng
+    // Mưa sao băng rực rỡ có đầu sao sáng
     if (theme === "meteor") {
-      if (Math.random() < 0.045 * density * speed && fxMeteors.length < (isSmall ? 3 : 6)) {
+      if (Math.random() < 0.06 * density * speed && fxMeteors.length < (isSmall ? 4 : 8)) {
+        const mColors = ["#38bdf8", "#c084fc", "#f472b6", "#fde047"];
         fxMeteors.push({
           x: Math.random() * w * 1.15,
-          y: -20,
-          len: 75 + Math.random() * 95,
-          vx: -(6 + Math.random() * 5) * speed,
-          vy: (4 + Math.random() * 3.5) * speed,
+          y: -25,
+          len: 95 + Math.random() * 120,
+          vx: -(6.5 + Math.random() * 5.5) * speed,
+          vy: (4.2 + Math.random() * 3.8) * speed,
           life: 1,
-          color: Math.random() < 0.5 ? "#38bdf8" : "#c084fc"
+          color: mColors[Math.floor(Math.random() * mColors.length)]
         });
       }
       for (let i = fxMeteors.length - 1; i >= 0; i--) {
         const m = fxMeteors[i];
         m.x += m.vx;
         m.y += m.vy;
-        m.life -= 0.015 * speed;
-        const grad = ctx.createLinearGradient(m.x, m.y, m.x - m.vx * 14, m.y - m.vy * 14);
-        grad.addColorStop(0, m.color);
+        m.life -= 0.014 * speed;
+        const grad = ctx.createLinearGradient(m.x, m.y, m.x - m.vx * 16, m.y - m.vy * 16);
+        grad.addColorStop(0, "#ffffff");
+        grad.addColorStop(0.25, m.color);
         grad.addColorStop(1, "transparent");
         ctx.save();
         ctx.globalAlpha = Math.max(0, m.life);
         ctx.strokeStyle = grad;
-        ctx.lineWidth = 2.4;
+        ctx.shadowColor = m.color;
+        ctx.shadowBlur = 14;
+        ctx.lineWidth = 2.8;
         ctx.beginPath();
         ctx.moveTo(m.x, m.y);
         ctx.lineTo(m.x - m.vx * (m.len / 10), m.y - m.vy * (m.len / 10));
         ctx.stroke();
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, 2.8, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
-        if (m.life <= 0 || m.x < -120 || m.y > h + 120) fxMeteors.splice(i, 1);
+        if (m.life <= 0 || m.x < -140 || m.y > h + 140) fxMeteors.splice(i, 1);
+      }
+    }
+
+    // Pháo hoa Tết bùng nổ rực rỡ trên nền trời
+    if (theme === "tet") {
+      if (Math.random() < 0.022 * density && fxFireworks.length < (isSmall ? 3 : 5)) {
+        const palette = ["#fde047", "#fb7185", "#f97316", "#38bdf8", "#f472b6", "#4ade80"];
+        const cx = w * (0.14 + Math.random() * 0.72);
+        const cy = h * (0.12 + Math.random() * 0.38);
+        const col = palette[Math.floor(Math.random() * palette.length)];
+        const count = isSmall ? 18 : 28;
+        const sparks = Array.from({ length: count }, (_, idx) => {
+          const ang = (Math.PI * 2 * idx) / count + (Math.random() - 0.5) * 0.2;
+          const spd = 1.4 + Math.random() * 2.8;
+          return { x: cx, y: cy, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, r: 1.8 + Math.random() * 1.8 };
+        });
+        fxFireworks.push({ sparks, life: 1, color: col });
+      }
+      for (let i = fxFireworks.length - 1; i >= 0; i--) {
+        const fw = fxFireworks[i];
+        fw.life -= 0.016 * speed;
+        ctx.save();
+        ctx.fillStyle = fw.color;
+        ctx.shadowColor = fw.color;
+        ctx.shadowBlur = 12;
+        ctx.globalAlpha = Math.max(0, fw.life);
+        for (const sp of fw.sparks) {
+          sp.x += sp.vx * speed;
+          sp.y += sp.vy * speed;
+          sp.vy += 0.04 * speed;
+          sp.vx *= 0.985;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, sp.r * fw.life, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        if (fw.life <= 0) fxFireworks.splice(i, 1);
       }
     }
 
@@ -9147,6 +9377,9 @@ function updateFxPanelUI() {
   document.querySelectorAll("#fxPresetGrid .fx-preset-card").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.season === (fxPrefs.season || "auto"));
   });
+  document.querySelectorAll("#fxCardSkinGrid .fx-skin-chip").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.skin === (fxPrefs.cardSkin || "season"));
+  });
 
   if ($("fxActiveStatus")) {
     const modeText = fxPrefs.season === "auto" ? `Tự động → ${effMeta.icon} ${effMeta.name}` : `${effMeta.icon} ${effMeta.name}`;
@@ -9167,6 +9400,7 @@ function applySeasonalFx() {
 
   renderSeasonDecor(effective);
   startSeasonCanvas(effective);
+  if (Array.isArray(scripts) && scripts.length) renderScripts();
   updateFxPanelUI();
 }
 
@@ -9230,7 +9464,19 @@ function initSeasonalFxSystem() {
     fxPrefs.cardFx = e.target.checked;
     saveFxPrefs();
     document.body.classList.toggle("no-card-fx", !fxPrefs.cardFx);
-    toast(fxPrefs.cardFx ? "🔥 Đã bật hiệu ứng khung script Hot/Trending" : "Đã tắt hiệu ứng khung script");
+    renderScripts();
+    toast(fxPrefs.cardFx ? "🔥 Đã bật hiệu ứng khung script & trang trí ô" : "Đã tắt hiệu ứng khung script");
+  });
+  document.querySelectorAll("#fxCardSkinGrid .fx-skin-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      fxPrefs.cardSkin = btn.dataset.skin || "season";
+      if (fxPrefs.cardSkin !== "none") fxPrefs.cardFx = true;
+      saveFxPrefs();
+      document.body.classList.toggle("no-card-fx", !fxPrefs.cardFx);
+      updateFxPanelUI();
+      renderScripts();
+      toast(`✨ Đã đổi hiệu ứng ô script: ${btn.textContent.trim()}`);
+    });
   });
   $("fxResetBtn")?.addEventListener("click", () => {
     fxPrefs = { ...FX_DEFAULTS, season: settings.defaultSeason || "auto" };

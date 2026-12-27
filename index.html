@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=2.3.0" />
+  <link rel="stylesheet" href="style.css?v=2.4.0" />
 </head>
 <body>
   <!-- Nền ánh sáng động -->
@@ -236,12 +236,19 @@
               <select id="sfHighlight">
                 <option value="auto">✨ Tự động (Hot / Trending / Mới)</option>
                 <option value="none">Không có hiệu ứng</option>
-                <option value="hot">🔥 HOT (Lửa đỏ rực)</option>
+                <option value="hot">🔥 HOT (Lửa đỏ bùng cháy)</option>
                 <option value="trending">📈 TRENDING (Neon tím xanh)</option>
                 <option value="top">👑 TOP (Vàng kim lấp lánh)</option>
-                <option value="featured">💎 NỔI BẬT (Hologram)</option>
+                <option value="featured">💎 NỔI BẬT (Hologram 7 màu)</option>
                 <option value="vip">⭐ VIP (Hoàng gia)</option>
-                <option value="new">✨ MỚI (Xanh ngọc)</option>
+                <option value="new">✨ MỚI (Xanh ngọc neon)</option>
+                <option value="snowcap">⛄ Tuyết đọng (Tuyết phủ trên nóc)</option>
+                <option value="frozen">🧊 Đóng băng (Tinh thể băng giá)</option>
+                <option value="hacker">💻 Hacker (Matrix &amp; Scanline)</option>
+                <option value="lights">💡 Dây đèn nháy (Đèn LED lễ hội)</option>
+                <option value="ac">❄️ Bật điều hòa (Gió lạnh 16°C)</option>
+                <option value="tet">🧧 Bánh chưng &amp; Pháo (Góc Tết)</option>
+                <option value="rgb">🌈 RGB Gaming (Viền cầu vồng)</option>
               </select>
             </label>
           </div>
@@ -1297,6 +1304,19 @@
         </label>
       </div>
 
+      <div class="fx-section-label">Trang trí &amp; hiệu ứng phủ lên ô Script</div>
+      <div id="fxCardSkinGrid" class="fx-skin-grid">
+        <button class="fx-skin-chip" data-skin="season" type="button">✨ Theo mùa</button>
+        <button class="fx-skin-chip" data-skin="none" type="button">🚫 Tắt phủ</button>
+        <button class="fx-skin-chip" data-skin="snowcap" type="button">⛄ Tuyết đọng</button>
+        <button class="fx-skin-chip" data-skin="frozen" type="button">🧊 Đóng băng</button>
+        <button class="fx-skin-chip" data-skin="hacker" type="button">💻 Hacker</button>
+        <button class="fx-skin-chip" data-skin="lights" type="button">💡 Dây đèn</button>
+        <button class="fx-skin-chip" data-skin="ac" type="button">❄️ Điều hòa 16°C</button>
+        <button class="fx-skin-chip" data-skin="tet" type="button">🧧 Bánh chưng &amp; Pháo</button>
+        <button class="fx-skin-chip" data-skin="rgb" type="button">🌈 RGB Gaming</button>
+      </div>
+
       <div class="fx-toggles-list">
         <label class="check"><input id="fxThemeTintToggle" type="checkbox" checked /> Đổi tông màu nền ánh sáng theo mùa</label>
         <label class="check"><input id="fxDecorToggle" type="checkbox" checked /> Hiện trang trí góc (dây đèn Noel, trăng rằm, đèn lồng Tết...)</label>
@@ -1313,6 +1333,6 @@
   <!-- Toast notifications -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="app.js?v=2.3.0"></script>
+  <script src="app.js?v=2.4.0"></script>
 </body>
 </html>
