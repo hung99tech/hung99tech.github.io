@@ -10,16 +10,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=2.4.0" />
+  <link rel="stylesheet" href="style.css?v=2.5.0" />
 </head>
 <body>
   <!-- Nền ánh sáng động -->
   <div class="bg-orb orb-1"></div>
   <div class="bg-orb orb-2"></div>
   <div class="bg-grid"></div>
-  <!-- Lớp trang trí & hiệu ứng thời tiết/lễ hội trang chủ -->
-  <div id="seasonDecorLayer" class="season-decor-layer hidden" aria-hidden="true"></div>
-  <canvas id="seasonFxCanvas" class="season-fx-canvas hidden" aria-hidden="true"></canvas>
 
   <!-- ========== INTRO OVERLAY: Pedator + E bay vào + Ảnh bé ========== -->
   <div id="introOverlay" class="intro-overlay" aria-label="Intro PedatorE">
@@ -90,7 +87,7 @@
       <button id="navFavBtn" class="nav-btn" type="button">Yêu thích</button>
       <button id="navMusicBtn" class="nav-btn" type="button">🎵 Nhạc</button>
       <button id="navTogetherBtn" class="nav-btn nav-together" type="button">🎧 Nghe chung <span id="navTogetherBadge" class="tab-badge hidden">0</span></button>
-      <button id="navFxBtn" class="nav-btn nav-fx" type="button" title="Tùy chỉnh hiệu ứng trang chủ & chủ đề mùa lễ hội"><span id="navFxIcon">✨</span><span class="nav-fx-text"> Hiệu ứng</span></button>
+      <button id="navFxBtn" class="nav-btn nav-fx hidden" type="button" title="Admin: Chỉnh chủ đề & hiệu ứng trang chủ cho mọi người"><span id="navFxIcon">✨</span><span class="nav-fx-text"> Chủ đề</span></button>
       <button id="navAdminBtn" class="nav-btn nav-admin hidden" type="button">🛡️ Quản trị</button>
 
       <div class="nav-auth">
@@ -117,37 +114,43 @@
   <main class="container">
     <!-- ===== TRANG CHỦ: SCRIPT HUB ===== -->
     <section id="homeView">
-      <div class="hero">
-        <h1>Kho Script <span class="gradient-text">PedatorE</span></h1>
-        <p id="heroSubtitle" class="hero-sub">
-          Tìm kiếm nhanh các script Roblox tiện ích, xem mã nguồn Luau rõ ràng và copy 1 chạm vào clipboard.
-        </p>
+      <div id="homeFxZone" class="home-fx-zone">
+        <!-- Vùng hiệu ứng chủ đề (chỉ từ phần tên, tìm kiếm đến hết thanh thể loại) -->
+        <div id="seasonDecorLayer" class="season-decor-layer hidden" aria-hidden="true"></div>
+        <canvas id="seasonFxCanvas" class="season-fx-canvas hidden" aria-hidden="true"></canvas>
 
-        <div class="search-box">
-          <svg class="search-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="7"></circle>
-            <path d="M20 20l-3.5-3.5"></path>
-          </svg>
-          <input id="scriptSearchInput" type="search" placeholder="Tìm tên script, game, tag, tác giả... (nhấn /)" autocomplete="off" />
+        <div class="hero">
+          <h1>Kho Script <span class="gradient-text">PedatorE</span></h1>
+          <p id="heroSubtitle" class="hero-sub">
+            Tìm kiếm nhanh các script Roblox tiện ích, xem mã nguồn Luau rõ ràng và copy 1 chạm vào clipboard.
+          </p>
+
+          <div class="search-box">
+            <svg class="search-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="M20 20l-3.5-3.5"></path>
+            </svg>
+            <input id="scriptSearchInput" type="search" placeholder="Tìm tên script, game, tag, tác giả... (nhấn /)" autocomplete="off" />
+          </div>
+
+          <div class="stats-strip">
+            <div class="stat-pill"><strong id="statScripts">0</strong><span>Script</span></div>
+            <div class="stat-pill"><strong id="statCopies">0</strong><span>Lượt copy</span></div>
+            <div class="stat-pill"><strong id="statViews">0</strong><span>Lượt xem</span></div>
+            <div class="stat-pill"><strong id="statUsers">1</strong><span>Tài khoản</span></div>
+          </div>
         </div>
 
-        <div class="stats-strip">
-          <div class="stat-pill"><strong id="statScripts">0</strong><span>Script</span></div>
-          <div class="stat-pill"><strong id="statCopies">0</strong><span>Lượt copy</span></div>
-          <div class="stat-pill"><strong id="statViews">0</strong><span>Lượt xem</span></div>
-          <div class="stat-pill"><strong id="statUsers">1</strong><span>Tài khoản</span></div>
+        <div class="toolbar">
+          <div id="categoryChips" class="chips"></div>
+          <select id="sortSelect" class="sort-select" aria-label="Sắp xếp script">
+            <option value="newest">Mới nhất</option>
+            <option value="trending">🔥 Hot &amp; Trending</option>
+            <option value="views">Phổ biến (xem nhiều)</option>
+            <option value="copies">Copy nhiều nhất</option>
+            <option value="name">Tên A → Z</option>
+          </select>
         </div>
-      </div>
-
-      <div class="toolbar">
-        <div id="categoryChips" class="chips"></div>
-        <select id="sortSelect" class="sort-select" aria-label="Sắp xếp script">
-          <option value="newest">Mới nhất</option>
-          <option value="trending">🔥 Hot &amp; Trending</option>
-          <option value="views">Phổ biến (xem nhiều)</option>
-          <option value="copies">Copy nhiều nhất</option>
-          <option value="name">Tên A → Z</option>
-        </select>
       </div>
 
       <div id="scriptsGrid" class="scripts-grid"></div>
@@ -232,23 +235,27 @@
             <label>Tags (cách nhau bằng dấu phẩy)
               <input id="sfTags" type="text" placeholder="Universal, GUI, Keyless" />
             </label>
-            <label>Hiệu ứng khung script
+            <label>Hiệu ứng &amp; trang trí ô script này
               <select id="sfHighlight">
-                <option value="auto">✨ Tự động (Hot / Trending / Mới)</option>
-                <option value="none">Không có hiệu ứng</option>
-                <option value="hot">🔥 HOT (Lửa đỏ bùng cháy)</option>
-                <option value="trending">📈 TRENDING (Neon tím xanh)</option>
-                <option value="top">👑 TOP (Vàng kim lấp lánh)</option>
-                <option value="featured">💎 NỔI BẬT (Hologram 7 màu)</option>
-                <option value="vip">⭐ VIP (Hoàng gia)</option>
-                <option value="new">✨ MỚI (Xanh ngọc neon)</option>
-                <option value="snowcap">⛄ Tuyết đọng (Tuyết phủ trên nóc)</option>
-                <option value="frozen">🧊 Đóng băng (Tinh thể băng giá)</option>
-                <option value="hacker">💻 Hacker (Matrix &amp; Scanline)</option>
-                <option value="lights">💡 Dây đèn nháy (Đèn LED lễ hội)</option>
-                <option value="ac">❄️ Bật điều hòa (Gió lạnh 16°C)</option>
-                <option value="tet">🧧 Bánh chưng &amp; Pháo (Góc Tết)</option>
-                <option value="rgb">🌈 RGB Gaming (Viền cầu vồng)</option>
+                <optgroup label="Nhãn nổi bật &amp; Xếp hạng">
+                  <option value="auto">✨ Tự động (Hot / Trending / Mới)</option>
+                  <option value="none">Không có hiệu ứng</option>
+                  <option value="hot">🔥 HOT (Lửa đỏ bùng cháy)</option>
+                  <option value="trending">📈 TRENDING (Neon tím xanh)</option>
+                  <option value="top">👑 TOP (Vàng kim lấp lánh)</option>
+                  <option value="featured">💎 NỔI BẬT (Hologram 7 màu)</option>
+                  <option value="vip">⭐ VIP (Hoàng gia)</option>
+                  <option value="new">✨ MỚI (Xanh ngọc neon)</option>
+                </optgroup>
+                <optgroup label="Trang trí khung script">
+                  <option value="snowcap">⛄ Tuyết đọng (Tuyết phủ trên nóc)</option>
+                  <option value="frozen">🧊 Đóng băng (Tinh thể băng giá)</option>
+                  <option value="hacker">💻 Hacker (Matrix &amp; Scanline)</option>
+                  <option value="lights">💡 Dây đèn nháy (Đèn LED lễ hội)</option>
+                  <option value="ac">❄️ Bật điều hòa (Gió lạnh 16°C)</option>
+                  <option value="tet">🧧 Bánh chưng &amp; Pháo (Góc Tết)</option>
+                  <option value="rgb">🌈 RGB Gaming (Viền cầu vồng)</option>
+                </optgroup>
               </select>
             </label>
           </div>
@@ -1261,9 +1268,9 @@
     <div class="glass-dialog fx-panel-dialog">
       <div class="modal-head">
         <div>
-          <span class="chip-badge">TÙY CHỈNH GIAO DIỆN</span>
-          <h2 id="fxPanelTitle">✨ Hiệu ứng Trang chủ &amp; Mùa lễ hội</h2>
-          <p class="muted small">Tự do bật/tắt tuyết rơi, hoa đào Tết, đèn lồng Trung Thu, lá thu, nắng hè và hiệu ứng khung Hot/Trending.</p>
+          <span class="chip-badge">🛡️ CHỈ QUẢN TRỊ VIÊN • ĐỒNG BỘ MỌI MÁY</span>
+          <h2 id="fxPanelTitle">✨ Chủ đề &amp; Hiệu ứng Trang chủ</h2>
+          <p class="muted small">Chỉ hiển thị ở vùng tên web, tìm kiếm và thanh thể loại. Hiệu ứng từng ô script (tuyết đọng, đóng băng, hacker, điều hòa, bánh chưng...) chỉnh riêng trong mục <strong>Sửa Script</strong>.</p>
         </div>
         <button id="fxCloseBtn" class="icon-btn sm" type="button" aria-label="Đóng">×</button>
       </div>
@@ -1304,28 +1311,18 @@
         </label>
       </div>
 
-      <div class="fx-section-label">Trang trí &amp; hiệu ứng phủ lên ô Script</div>
-      <div id="fxCardSkinGrid" class="fx-skin-grid">
-        <button class="fx-skin-chip" data-skin="season" type="button">✨ Theo mùa</button>
-        <button class="fx-skin-chip" data-skin="none" type="button">🚫 Tắt phủ</button>
-        <button class="fx-skin-chip" data-skin="snowcap" type="button">⛄ Tuyết đọng</button>
-        <button class="fx-skin-chip" data-skin="frozen" type="button">🧊 Đóng băng</button>
-        <button class="fx-skin-chip" data-skin="hacker" type="button">💻 Hacker</button>
-        <button class="fx-skin-chip" data-skin="lights" type="button">💡 Dây đèn</button>
-        <button class="fx-skin-chip" data-skin="ac" type="button">❄️ Điều hòa 16°C</button>
-        <button class="fx-skin-chip" data-skin="tet" type="button">🧧 Bánh chưng &amp; Pháo</button>
-        <button class="fx-skin-chip" data-skin="rgb" type="button">🌈 RGB Gaming</button>
-      </div>
-
       <div class="fx-toggles-list">
         <label class="check"><input id="fxThemeTintToggle" type="checkbox" checked /> Đổi tông màu nền ánh sáng theo mùa</label>
-        <label class="check"><input id="fxDecorToggle" type="checkbox" checked /> Hiện trang trí góc (dây đèn Noel, trăng rằm, đèn lồng Tết...)</label>
-        <label class="check"><input id="fxCardFxToggle" type="checkbox" checked /> Hiệu ứng khung script (🔥 HOT, 📈 TRENDING, 👑 TOP...)</label>
+        <label class="check"><input id="fxDecorToggle" type="checkbox" checked /> Hiện trang trí góc (ông già Noel, bánh chưng, pháo, trăng rằm...)</label>
+        <label class="check"><input id="fxCardFxToggle" type="checkbox" checked /> Cho phép hiển thị hiệu ứng khung từng ô script (chỉnh trong Sửa Script)</label>
       </div>
 
       <div class="fx-footer-row">
         <span id="fxActiveStatus" class="muted small">Đang chạy: Tự động</span>
-        <button id="fxResetBtn" class="btn btn-xs btn-ghost" type="button">↺ Mặc định</button>
+        <div class="form-actions">
+          <button id="fxResetBtn" class="btn btn-xs btn-ghost" type="button">↺ Mặc định</button>
+          <button id="fxSaveDbBtn" class="btn btn-xs btn-primary" type="button">💾 Lưu đồng bộ Database</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1333,6 +1330,6 @@
   <!-- Toast notifications -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="app.js?v=2.4.0"></script>
+  <script src="app.js?v=2.5.0"></script>
 </body>
 </html>
