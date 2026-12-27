@@ -9,7 +9,7 @@ const FIREBASE_CONFIG = {
   memberEmailDomain: "members.predatore.app"
 };
 
-const APP_VERSION = "2.1.0";
+const APP_VERSION = "2.2.0";
 const PAGE_LOADED_AT = Date.now();
 
 const STORAGE = {
@@ -1921,6 +1921,7 @@ function renderCategories() {
 
 function statusClass(status) {
   if (status === "Cập nhật mới") return "status-new";
+  if (status === "Testing") return "status-testing";
   if (status === "Demo") return "status-demo";
   if (status === "Đang bảo trì") return "status-maint";
   return "status-ok";
@@ -3287,8 +3288,11 @@ function startYtProgressWatchdog() {
   }, 800);
 }
 
-async function loadAndPlayTrack(track) {
+async function loadAndPlayTrack(track, fromTogetherSync = false) {
   if (!track) return;
+  if (!fromTogetherSync && typeof togetherNotifyTrackChange === "function") {
+    togetherNotifyTrackChange(track, 0, true);
+  }
   const myPlaySeq = ++playSeq;
   wantsPlaying = true;
   endedHandledForSeq = -1;
@@ -3496,35 +3500,39 @@ function loadYouTubeIframePlayer(videoId) {
   }
 }
 
-function togglePlayPause() {
+function togglePlayPause(fromTogetherSync = false) {
   if (activePlayMode === "audio") {
     const a = $("mwAudio");
-    if (!a.src && queue.length) return loadAndPlayTrack(queue[queueIndex >= 0 ? queueIndex : 0]);
+    if (!a.src && queue.length) return loadAndPlayTrack(queue[queueIndex >= 0 ? queueIndex : 0], fromTogetherSync);
     if (a.paused) {
       wantsPlaying = true;
       a.play().catch(() => {});
       $("mwPlayBtn").textContent = "⏸";
       $("mwMiniPlayBtn").textContent = "⏸";
       updateMediaSession(queue[queueIndex], true);
+      if (!fromTogetherSync && typeof togetherNotifyPlayState === "function") togetherNotifyPlayState(true);
     } else {
       wantsPlaying = false;
       a.pause();
       $("mwPlayBtn").textContent = "▶";
       $("mwMiniPlayBtn").textContent = "▶";
       updateMediaSession(queue[queueIndex], false);
+      if (!fromTogetherSync && typeof togetherNotifyPlayState === "function") togetherNotifyPlayState(false);
     }
   } else if (activePlayMode === "iframe" && ytPlayer && ytPlayerReady && ytPlayer.getPlayerState) {
     const st = ytPlayer.getPlayerState();
     if (st === 1) {
       wantsPlaying = false;
       ytPlayer.pauseVideo();
+      if (!fromTogetherSync && typeof togetherNotifyPlayState === "function") togetherNotifyPlayState(false);
     } else {
       wantsPlaying = true;
       ytPlayer.playVideo();
+      if (!fromTogetherSync && typeof togetherNotifyPlayState === "function") togetherNotifyPlayState(true);
     }
   } else if (queue.length) {
     queueIndex = queueIndex >= 0 ? queueIndex : 0;
-    loadAndPlayTrack(queue[queueIndex]);
+    loadAndPlayTrack(queue[queueIndex], fromTogetherSync);
   }
 }
 
@@ -3959,11 +3967,15 @@ function bindEvents() {
   });
   $("mwProgress").addEventListener("input", () => {
     const pct = Number($("mwProgress").value) / 100;
+    let targetSec = 0;
     if (activePlayMode === "audio" && $("mwAudio").duration) {
-      $("mwAudio").currentTime = pct * $("mwAudio").duration;
+      targetSec = pct * $("mwAudio").duration;
+      $("mwAudio").currentTime = targetSec;
     } else if (activePlayMode === "iframe" && ytPlayer && ytPlayer.getDuration) {
-      ytPlayer.seekTo(pct * ytPlayer.getDuration(), true);
+      targetSec = pct * ytPlayer.getDuration();
+      ytPlayer.seekTo(targetSec, true);
     }
+    if (typeof togetherNotifySeek === "function") togetherNotifySeek(targetSec);
   });
 
   $("mwAudio").addEventListener("timeupdate", () => {
@@ -4346,29 +4358,208 @@ function maybeShowLiveWelcomeNotice(prevUpdatedAt) {
   openWelcomeNoticeModal(systemWelcomeNotice, null, false);
 }
 
+let wnFxRafId = null;
+
+function stopWelcomeNoticeFx() {
+  if (wnFxRafId) {
+    cancelAnimationFrame(wnFxRafId);
+    wnFxRafId = null;
+  }
+  const cvs = $("wnFxCanvas");
+  if (cvs) {
+    const ctx = cvs.getContext("2d");
+    if (ctx) ctx.clearRect(0, 0, cvs.width, cvs.height);
+  }
+}
+
+function playOfficialNoticeSound(type = "info") {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = type === "warning"
+      ? [587.33, 440, 587.33]
+      : type === "event"
+        ? [523.25, 659.25, 783.99, 1046.5]
+        : type === "update"
+          ? [493.88, 659.25, 987.77]
+          : [523.25, 659.25, 783.99];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type === "warning" ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(freq, now + idx * 0.085);
+      gain.gain.setValueAtTime(0.0001, now + idx * 0.085);
+      gain.gain.exponentialRampToValueAtTime(0.11, now + idx * 0.085 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.085 + 0.34);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.085);
+      osc.stop(now + idx * 0.085 + 0.36);
+    });
+    setTimeout(() => ctx.close().catch(() => {}), 1400);
+  } catch {}
+}
+
+function startWelcomeNoticeFx(effectMode, type) {
+  stopWelcomeNoticeFx();
+  const cvs = $("wnFxCanvas");
+  if (!cvs) return;
+  const ctx = cvs.getContext("2d");
+  if (!ctx) return;
+
+  const mode = effectMode === "auto"
+    ? (type === "event" ? "confetti" : type === "warning" ? "alert" : "shockwave")
+    : effectMode;
+  if (mode === "glass") return;
+
+  cvs.width = window.innerWidth;
+  cvs.height = window.innerHeight;
+  const particles = [];
+  const palette = mode === "alert"
+    ? ["#facc15", "#fb923c", "#fde047", "#f87171"]
+    : mode === "confetti"
+      ? ["#f472b6", "#00d2ff", "#a855f7", "#fde047", "#4ade80", "#ffffff"]
+      : ["#00d2ff", "#7c6cff", "#a29bfe", "#e0f2fe"];
+
+  const count = mode === "confetti" ? 95 : 44;
+  for (let i = 0; i < count; i++) {
+    particles.push({
+      x: Math.random() * cvs.width,
+      y: mode === "confetti" ? -20 - Math.random() * cvs.height * 0.6 : Math.random() * cvs.height,
+      vx: (Math.random() - 0.5) * (mode === "confetti" ? 3.2 : 1.1),
+      vy: mode === "confetti" ? 2.2 + Math.random() * 3.4 : -(0.5 + Math.random() * 1.4),
+      size: mode === "confetti" ? 5 + Math.random() * 6 : 2 + Math.random() * 3.5,
+      rot: Math.random() * Math.PI * 2,
+      vrot: (Math.random() - 0.5) * 0.16,
+      color: palette[i % palette.length],
+      alpha: 0.45 + Math.random() * 0.55
+    });
+  }
+
+  let frame = 0;
+  function tick() {
+    frame++;
+    ctx.clearRect(0, 0, cvs.width, cvs.height);
+    for (const p of particles) {
+      p.x += p.vx;
+      p.y += p.vy;
+      p.rot += p.vrot;
+      if (mode === "confetti") {
+        p.vy = Math.min(p.vy + 0.025, 5.2);
+        if (p.y > cvs.height + 24) {
+          if (frame < 240) {
+            p.y = -18;
+            p.x = Math.random() * cvs.width;
+          }
+        }
+      } else {
+        if (p.y < -15) {
+          p.y = cvs.height + 15;
+          p.x = Math.random() * cvs.width;
+        }
+      }
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.globalAlpha = p.alpha;
+      ctx.fillStyle = p.color;
+      if (mode === "confetti") {
+        ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.58);
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    if (!$("welcomeNoticeModal").classList.contains("hidden")) {
+      wnFxRafId = requestAnimationFrame(tick);
+    } else {
+      stopWelcomeNoticeFx();
+    }
+  }
+  wnFxRafId = requestAnimationFrame(tick);
+}
+
+function formatOfficialNoticeHtml(rawText) {
+  const safe = esc(String(rawText || "").replace(/
+/g, "
+"));
+  const inlineFmt = (line) => line
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(https?:\/\/[^\s<]+)/g, (u) => `<a href="${safeUrl(u)}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+
+  const lines = safe.split("
+");
+  let out = "";
+  let inList = false;
+  for (const rawLine of lines) {
+    const t = rawLine.trim();
+    if (!t) {
+      if (inList) { out += "</ul>"; inList = false; }
+      continue;
+    }
+    if (/^([-•*])\s+/.test(t)) {
+      if (!inList) { out += "<ul>"; inList = true; }
+      out += `<li>${inlineFmt(t.replace(/^([-•*])\s+/, ""))}</li>`;
+    } else if (/^&gt;\s+/.test(t)) {
+      if (inList) { out += "</ul>"; inList = false; }
+      out += `<blockquote>${inlineFmt(t.replace(/^&gt;\s+/, ""))}</blockquote>`;
+    } else {
+      if (inList) { out += "</ul>"; inList = false; }
+      out += `<p>${inlineFmt(t)}</p>`;
+    }
+  }
+  if (inList) out += "</ul>";
+  return out || "<p>(Không có nội dung)</p>";
+}
+
 function openWelcomeNoticeModal(notice, onCloseCb = null, isPreview = false) {
   if (!notice) return;
   const typeMap = {
-    info: { icon: "📢", badge: "Thông báo từ Admin", cls: "wn-type-info" },
-    update: { icon: "🚀", badge: "Cập nhật mới từ Admin", cls: "wn-type-update" },
-    warning: { icon: "⚠️", badge: "Lưu ý quan trọng", cls: "wn-type-warning" },
-    event: { icon: "🎉", badge: "Sự kiện từ Admin", cls: "wn-type-event" }
+    info: { icon: "📢", badge: "THÔNG BÁO CHÍNH THỨC", cls: "wn-type-info", defFx: "shockwave" },
+    update: { icon: "🚀", badge: "CẬP NHẬT PHIÊN BẢN MỚI", cls: "wn-type-update", defFx: "shockwave" },
+    warning: { icon: "⚠️", badge: "CẢNH BÁO / BẢO TRÌ KHẨN", cls: "wn-type-warning", defFx: "alert" },
+    event: { icon: "🎉", badge: "SỰ KIỆN ĐẶC BIỆT", cls: "wn-type-event", defFx: "confetti" }
   };
   const cfg = typeMap[notice.type] || typeMap.info;
+  const chosenFx = !notice.effect || notice.effect === "auto" ? cfg.defFx : notice.effect;
+
   const card = $("wnModalCard");
-  card.className = `glass-dialog welcome-dialog ${cfg.cls}`;
+  card.className = `welcome-dialog ${cfg.cls} wn-fx-${chosenFx}`;
   $("wnModalIcon").textContent = cfg.icon;
-  $("wnModalBadge").textContent = isPreview ? `${cfg.badge} (Xem trước)` : cfg.badge;
+  const tagText = String(notice.tag || "").trim() || cfg.badge;
+  $("wnModalBadge").textContent = isPreview ? `${tagText} • XEM TRƯỚC` : tagText;
   $("wnModalTitle").textContent = String(notice.title || "Thông báo từ Quản trị viên");
-  $("wnModalMessage").textContent = String(notice.message || "");
-  $("wnModalTime").textContent = notice.updatedAt ? `Cập nhật: ${fmtDateTime(notice.updatedAt)}` : "Thông báo hệ thống";
+  $("wnModalMessage").innerHTML = formatOfficialNoticeHtml(notice.message || "");
+  $("wnModalTime").textContent = notice.updatedAt ? `Ban hành lúc: ${fmtDateTime(notice.updatedAt)}` : "Thông báo hệ thống chính thức";
   $("wnModalConfirmBtn").textContent = String(notice.buttonText || "Đã hiểu").trim() || "Đã hiểu";
+
+  const linkBtn = $("wnModalLinkBtn");
+  const linkUrl = safeUrl(notice.linkUrl || "");
+  if (linkBtn) {
+    if (linkUrl && /^https?:\/\//i.test(linkUrl)) {
+      linkBtn.href = linkUrl;
+      linkBtn.textContent = `${String(notice.linkLabel || "Xem chi tiết").trim() || "Xem chi tiết"} ↗`;
+      linkBtn.classList.remove("hidden");
+    } else {
+      linkBtn.classList.add("hidden");
+    }
+  }
 
   welcomeNoticeCallback = { fn: onCloseCb, isPreview, updatedAt: Number(notice.updatedAt || 0) };
   $("welcomeNoticeModal").classList.remove("hidden");
+
+  startWelcomeNoticeFx(chosenFx, notice.type || "info");
+  if (notice.sound !== false) {
+    playOfficialNoticeSound(notice.type || "info");
+  }
 }
 
 function closeWelcomeNoticeModal() {
+  stopWelcomeNoticeFx();
   $("welcomeNoticeModal").classList.add("hidden");
   const cb = welcomeNoticeCallback;
   welcomeNoticeCallback = null;
@@ -4664,6 +4855,25 @@ function startClientCommandsWatcher() {
 }
 
 /* ---------- 6. CLIENT 1-ON-1 CHAT VỚI ADMIN ---------- */
+function isDbPushId(id) {
+  return typeof id === "string" && /^-[A-Za-z0-9_-]{15,}$/.test(id);
+}
+
+function compareChatOrder(a, b) {
+  // Firebase Push IDs được sinh theo thứ tự thời gian tuyệt đối của máy chủ,
+  // tránh hoàn toàn lỗi lệch đồng hồ giữa máy khách và máy Admin làm tin nhắn nhảy lên trên.
+  const aPush = isDbPushId(a.id);
+  const bPush = isDbPushId(b.id);
+  if (aPush && bPush) {
+    if (a.id < b.id) return -1;
+    if (a.id > b.id) return 1;
+    return 0;
+  }
+  const diff = (Number(a.createdAtMs) || 0) - (Number(b.createdAtMs) || 0);
+  if (diff !== 0) return diff;
+  return String(a.id || "").localeCompare(String(b.id || ""));
+}
+
 function normalizeChatList(raw) {
   if (!raw || typeof raw !== "object") return [];
   const arr = [];
@@ -4677,7 +4887,7 @@ function normalizeChatList(raw) {
       createdAtMs: Number(m.createdAtMs) || 0
     });
   });
-  arr.sort((a, b) => a.createdAtMs - b.createdAtMs);
+  arr.sort(compareChatOrder);
   return arr;
 }
 
@@ -4775,19 +4985,31 @@ function startClientChatWatcher() {
 async function sendClientChatReply(text) {
   const clean = String(text || "").trim();
   if (!clean || !myDeviceId) return;
-  const entry = {
+  const localNow = Date.now();
+  const payload = {
     sender: "client",
     senderName: session?.username ? `@${session.username}` : "Khách",
     text: clean.slice(0, 600),
-    createdAtMs: Date.now()
+    createdAtMs: { ".sv": "timestamp" }
   };
   const res = await fbDbRequest(`device_chats/${encodeURIComponent(myDeviceId)}`, {
     method: "POST",
-    body: entry
+    body: payload
   }, false);
-  const id = res?.name || `c_${Date.now()}`;
-  clientChatMessages.push({ ...entry, id });
-  clientChatLastSeenMs = entry.createdAtMs;
+  const id = res?.name || `c_${localNow}`;
+  const lastMs = clientChatMessages.length ? (clientChatMessages[clientChatMessages.length - 1].createdAtMs || 0) : 0;
+  const displayMs = Math.max(localNow, lastMs + 1);
+  if (!clientChatMessages.some((m) => m.id === id)) {
+    clientChatMessages.push({
+      id,
+      sender: payload.sender,
+      senderName: payload.senderName,
+      text: payload.text,
+      createdAtMs: displayMs
+    });
+    clientChatMessages.sort(compareChatOrder);
+  }
+  clientChatLastSeenMs = displayMs;
   writeLS(STORAGE.CLIENT_CHAT_SEEN, clientChatLastSeenMs);
   renderClientChatUI(false);
 }
@@ -5314,20 +5536,29 @@ async function sendAdminChatMessage(text) {
   const clean = String(text || "").trim();
   if (!clean) return;
   const devId = activeAdminChatDeviceId;
-  const entry = {
+  const localNow = Date.now();
+  const payload = {
     sender: "admin",
     senderName: "Admin",
     text: clean.slice(0, 600),
-    createdAtMs: Date.now()
+    createdAtMs: { ".sv": "timestamp" }
   };
   const res = await fbDbRequest(`device_chats/${encodeURIComponent(devId)}`, {
     method: "POST",
-    body: entry
+    body: payload
   }, true);
-  const key = res?.name || `a_${Date.now()}`;
+  const key = res?.name || `a_${localNow}`;
   adminChatsMap[devId] = adminChatsMap[devId] || {};
-  adminChatsMap[devId][key] = entry;
-  adminChatReadMap[devId] = entry.createdAtMs;
+  const existing = normalizeChatList(adminChatsMap[devId]);
+  const lastMs = existing.length ? (existing[existing.length - 1].createdAtMs || 0) : 0;
+  const displayMs = Math.max(localNow, lastMs + 1);
+  adminChatsMap[devId][key] = {
+    sender: payload.sender,
+    senderName: payload.senderName,
+    text: payload.text,
+    createdAtMs: displayMs
+  };
+  adminChatReadMap[devId] = displayMs;
   writeLS(STORAGE.ADMIN_CHAT_READ, adminChatReadMap);
   renderAdminChatMessages(devId);
 }
@@ -5358,9 +5589,14 @@ function populateBroadcastTab() {
   if ($("wnEnabled") && document.activeElement?.closest?.("#adminTabBroadcast") == null) {
     $("wnEnabled").checked = Boolean(wn?.enabled);
     $("wnOnce").checked = Boolean(wn?.showOncePerUpdate);
+    if ($("wnSound")) $("wnSound").checked = wn?.sound !== false;
     $("wnTitle").value = wn?.title || "";
     $("wnType").value = wn?.type || "info";
+    if ($("wnEffect")) $("wnEffect").value = wn?.effect || "auto";
+    if ($("wnTag")) $("wnTag").value = wn?.tag || "";
     $("wnBtnText").value = wn?.buttonText || "Đã hiểu";
+    if ($("wnLinkLabel")) $("wnLinkLabel").value = wn?.linkLabel || "";
+    if ($("wnLinkUrl")) $("wnLinkUrl").value = wn?.linkUrl || "";
     $("wnMessage").value = wn?.message || "";
   }
   if (badge) {
@@ -5415,10 +5651,15 @@ async function saveWelcomeNoticeToDb(pushLive = false) {
   const payload = {
     enabled,
     showOncePerUpdate: $("wnOnce").checked,
+    sound: $("wnSound") ? $("wnSound").checked : true,
     title: title || "Thông báo từ Admin",
     message,
     type: $("wnType").value || "info",
+    effect: $("wnEffect")?.value || "auto",
+    tag: $("wnTag")?.value.trim() || "",
     buttonText: $("wnBtnText").value.trim() || "Đã hiểu",
+    linkLabel: $("wnLinkLabel")?.value.trim() || "",
+    linkUrl: $("wnLinkUrl")?.value.trim() || "",
     pushLive: Boolean(pushLive && enabled),
     updatedAt: Date.now(),
     updatedBy: session?.username || "admin"
@@ -5577,10 +5818,15 @@ function bindNewFeatureEvents() {
   $("wnPreviewBtn")?.addEventListener("click", () => {
     openWelcomeNoticeModal({
       enabled: true,
-      title: $("wnTitle").value.trim() || "Thông báo từ Admin",
-      message: $("wnMessage").value.trim() || "(Nội dung thông báo xem trước)",
+      sound: $("wnSound") ? $("wnSound").checked : true,
+      title: $("wnTitle").value.trim() || "Thông báo chính thức từ Admin",
+      message: $("wnMessage").value.trim() || "- Đã nâng cấp **Hệ thống thông báo chuẩn** với nhiều hiệu ứng đẹp mắt\n- Thêm tính năng **Nghe nhạc chung & Voice Chat**",
       type: $("wnType").value || "info",
+      effect: $("wnEffect")?.value || "auto",
+      tag: $("wnTag")?.value.trim() || "",
       buttonText: $("wnBtnText").value.trim() || "Đã hiểu",
+      linkLabel: $("wnLinkLabel")?.value.trim() || "",
+      linkUrl: $("wnLinkUrl")?.value.trim() || "",
       updatedAt: Date.now()
     }, null, true);
   });
@@ -5595,8 +5841,1439 @@ function bindNewFeatureEvents() {
 }
 
 /* ===== START ===== */
+
+
+/* =====================================================================
+   TÍNH NĂNG NGHE NHẠC CHUNG, HIỆU ỨNG GHÉP ĐÔI (6 SỐ / CÙNG WI-FI),
+   PHÒNG VOICE CHAT (WEBRTC) & CHAT TIN NHẮN TRONG PHÒNG
+   ===================================================================== */
+
+const TG_ICE_SERVERS = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun2.l.google.com:19302" }
+];
+
+let tgRoomCode = null;
+let tgRoomData = null;
+let tgRoomEventSource = null;
+let tgRoomPollTimer = null;
+let tgHeartbeatTimer = null;
+let tgWifiPollTimer = null;
+let tgInvitePollTimer = null;
+let tgSeekSyncTimer = null;
+let tgUiClockTimer = null;
+let tgApplyingSync = false;
+let tgLastAppliedSig = "";
+let tgUnreadCount = 0;
+let tgLastChatId = "";
+let tgWifiHash = null;
+let tgWifiPeers = [];
+let tgPendingInvite = null;
+let tgHandledInviteIds = new Set();
+
+// WebRTC Voice Chat state
+let tgInVoice = false;
+let tgMicMuted = false;
+let tgDeafened = false;
+let tgVoiceVolume = 0.9;
+let tgLocalStream = null;
+let tgPeerConns = new Map();       // peerId -> RTCPeerConnection
+let tgRemoteAudios = new Map();    // peerId -> HTMLAudioElement
+let tgSpeakingMap = new Map();     // peerId -> boolean
+let tgProcessedSignals = new Set();
+let tgVoiceSignalPollTimer = null;
+let tgLocalAnalyserTimer = null;
+let tgAudioCtxForMeter = null;
+
+function tgMyDisplayName() {
+  if (session?.username) return `@${session.username}`;
+  const shortId = (myDeviceId || "dev_guest").slice(-4).toUpperCase();
+  return `Khách-${shortId}`;
+}
+
+function tgMyDeviceLabel() {
+  try {
+    const info = typeof detectDeviceSummary === "function" ? detectDeviceSummary() : null;
+    if (info) return `${info.os} • ${info.browser}`;
+  } catch {}
+  return "Trình duyệt Web";
+}
+
+function tgIsHost() {
+  return Boolean(tgRoomData && tgRoomData.hostId === myDeviceId);
+}
+
+function tgCanControlMusic() {
+  if (!tgRoomCode || !tgRoomData) return false;
+  if (tgIsHost()) return true;
+  return tgRoomData.allowGuestControl !== false;
+}
+
+function getCurrentPlayerPositionSec() {
+  if (activePlayMode === "audio") {
+    return Number($("mwAudio")?.currentTime || 0);
+  }
+  if (activePlayMode === "iframe" && ytPlayer && ytPlayerReady && typeof ytPlayer.getCurrentTime === "function") {
+    try { return Number(ytPlayer.getCurrentTime() || 0); } catch {}
+  }
+  return 0;
+}
+
+function getCurrentPlayerDurationSec() {
+  if (activePlayMode === "audio") {
+    return Number($("mwAudio")?.duration || 0);
+  }
+  if (activePlayMode === "iframe" && ytPlayer && ytPlayerReady && typeof ytPlayer.getDuration === "function") {
+    try { return Number(ytPlayer.getDuration() || 0); } catch {}
+  }
+  return Number(queue[queueIndex]?.duration || 0);
+}
+
+function seekLocalPlayerTo(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  if (activePlayMode === "audio" && $("mwAudio")) {
+    try { $("mwAudio").currentTime = s; } catch {}
+  } else if (activePlayMode === "iframe" && ytPlayer && ytPlayerReady && typeof ytPlayer.seekTo === "function") {
+    try { ytPlayer.seekTo(s, true); } catch {}
+  }
+}
+
+/* ---------- Âm thanh & Hiệu ứng Ghép Đôi ---------- */
+function playPairingSuccessSound() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const seq = [392.0, 523.25, 659.25, 783.99, 1046.5];
+    seq.forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = i === seq.length - 1 ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(f, now + i * 0.085);
+      gain.gain.setValueAtTime(0.0001, now + i * 0.085);
+      gain.gain.exponentialRampToValueAtTime(0.11, now + i * 0.085 + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.085 + 0.42);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.085);
+      osc.stop(now + i * 0.085 + 0.45);
+    });
+    setTimeout(() => ctx.close().catch(() => {}), 1500);
+  } catch {}
+}
+
+function playPairingAnimation({ modeLabel = "GHÉP ĐÔI THÀNH CÔNG", rightLabel = "Phòng", title = "Đã ghép đôi vào phòng nghe chung!", sub = "Đồng bộ âm thanh & mở kênh Voice Chat" } = {}) {
+  return new Promise((resolve) => {
+    const ov = $("pairingFxOverlay");
+    if (!ov) return resolve();
+    $("pfLeftLabel").textContent = tgMyDisplayName();
+    $("pfRightLabel").textContent = rightLabel;
+    $("pfModePill").textContent = modeLabel;
+    $("pfTitle").textContent = title;
+    $("pfSub").textContent = sub;
+
+    // Reset animations cleanly
+    ov.classList.remove("hidden");
+    ov.querySelectorAll(".p-orb, .p-beam, .pairing-shockwave").forEach((el) => {
+      el.style.animation = "none";
+      void el.offsetWidth;
+      el.style.animation = "";
+    });
+    playPairingSuccessSound();
+    setTimeout(() => {
+      ov.classList.add("hidden");
+      resolve();
+    }, 1750);
+  });
+}
+
+/* ---------- Quét thiết bị cùng mạng Wi-Fi (Hash SHA-256 an toàn, không lưu IP thô) ---------- */
+async function sha256Hex(str) {
+  if (window.crypto?.subtle) {
+    const data = new TextEncoder().encode(str);
+    const buf = await crypto.subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  // Fallback FNV-1a hex (32 chars)
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+  for (let i = 0; i < str.length; i++) {
+    h1 ^= str.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= str.charCodeAt(i);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return ((h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0") + "00000000").slice(0, 24);
+}
+
+async function detectSameWifiHash() {
+  if (tgWifiHash) return tgWifiHash;
+  const providers = [
+    async () => {
+      const r = await fetch("https://api.ipify.org?format=json", { cache: "no-store" });
+      if (!r.ok) throw new Error();
+      const d = await r.json();
+      return d.ip;
+    },
+    async () => {
+      const r = await fetch("https://api64.ipify.org?format=json", { cache: "no-store" });
+      if (!r.ok) throw new Error();
+      const d = await r.json();
+      return d.ip;
+    },
+    async () => {
+      const r = await fetch("https://www.cloudflare.com/cdn-cgi/trace", { cache: "no-store" });
+      if (!r.ok) throw new Error();
+      const txt = await r.text();
+      const m = txt.match(/ip=([^\s]+)/);
+      return m ? m[1] : null;
+    }
+  ];
+  for (const fn of providers) {
+    try {
+      const ip = await fn();
+      if (ip && typeof ip === "string" && ip.length >= 6) {
+        const full = await sha256Hex(`pedatore_wifi_v2::${ip.trim()}`);
+        tgWifiHash = full.slice(0, 32);
+        return tgWifiHash;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function publishWifiPresence() {
+  if (!myDeviceId) return;
+  const hash = await detectSameWifiHash();
+  if (!hash) {
+    if ($("tgWifiStatusText")) $("tgWifiStatusText").textContent = "Không nhận diện được mạng Wi-Fi (trình chặn quảng cáo có thể đã chặn). Bạn vẫn ghép được bằng mã 6 số!";
+    return;
+  }
+  if ($("tgWifiHashBadge")) {
+    $("tgWifiHashBadge").textContent = `Mã mạng Wi-Fi: #${hash.slice(0, 8).toUpperCase()} • Tự động cập nhật thiết bị cùng mạng`;
+  }
+  const entry = {
+    deviceId: myDeviceId,
+    name: tgMyDisplayName(),
+    device: tgMyDeviceLabel(),
+    roomCode: tgRoomCode || "",
+    lastSeen: Date.now(),
+    online: true
+  };
+  try {
+    await fbDbRequest(`wifi_radar/${hash}/${encodeURIComponent(myDeviceId)}`, {
+      method: "PUT",
+      body: entry
+    }, false);
+  } catch {}
+}
+
+async function scanSameWifiDevices() {
+  const hash = await detectSameWifiHash();
+  if (!hash) {
+    renderWifiDevicesUI();
+    return;
+  }
+  try {
+    await publishWifiPresence();
+    const raw = await fbDbRequest(`wifi_radar/${hash}`, {}, false);
+    const now = Date.now();
+    const list = [];
+    if (raw && typeof raw === "object") {
+      Object.values(raw).forEach((d) => {
+        if (!d || !d.deviceId || d.deviceId === myDeviceId) return;
+        if (d.online === false) return;
+        if (now - Number(d.lastSeen || 0) > 65000) return;
+        list.push(d);
+      });
+    }
+    tgWifiPeers = list;
+    renderWifiDevicesUI();
+  } catch {}
+}
+
+function renderWifiDevicesUI() {
+  const statusEl = $("tgWifiStatusText");
+  const listEl = $("tgWifiList");
+  const blipsEl = $("tgRadarBlips");
+  const quickEl = $("tgRoomWifiQuick");
+
+  if (blipsEl) {
+    blipsEl.innerHTML = tgWifiPeers.slice(0, 6).map((p, idx) => {
+      const angle = (idx * 67 + 28) * (Math.PI / 180);
+      const radius = 20 + (idx % 3) * 10;
+      const x = 41 + Math.cos(angle) * radius;
+      const y = 41 + Math.sin(angle) * radius;
+      return `<span class="radar-blip" style="left:${x.toFixed(0)}px;top:${y.toFixed(0)}px" title="${esc(p.name)}"></span>`;
+    }).join("");
+  }
+
+  if (statusEl) {
+    if (!tgWifiHash) {
+      statusEl.textContent = "Chưa lấy được tín hiệu Wi-Fi (hãy thử tắt chặn IP hoặc dùng mã 6 số)";
+    } else if (tgWifiPeers.length) {
+      statusEl.textContent = `Phát hiện ${tgWifiPeers.length} thiết bị đang mở web trong cùng mạng Wi-Fi!`;
+    } else {
+      statusEl.textContent = "Đang quét cùng mạng Wi-Fi • Chưa thấy thiết bị khác mở web";
+    }
+  }
+
+  if (listEl) {
+    if (!tgWifiPeers.length) {
+      listEl.innerHTML = `<div class="muted small center" style="padding:18px 8px;">Mở trang web này trên máy khác trong cùng mạng Wi-Fi để thấy họ xuất hiện ngay trên Radar!</div>`;
+    } else {
+      listEl.innerHTML = tgWifiPeers.map((p) => {
+        const hasRoom = p.roomCode && /^\d{6}$/.test(p.roomCode);
+        return `
+          <div class="wifi-dev-card">
+            <div class="wifi-dev-info">
+              <span class="presence-dot online"></span>
+              <div style="min-width:0;">
+                <div class="wifi-dev-name">${esc(p.name || "Thiết bị cùng Wi-Fi")}</div>
+                <div class="muted small">${esc(p.device || "Web")}${hasRoom ? ` • Đang ở phòng #${esc(p.roomCode)}` : " • Đang xem web"}</div>
+              </div>
+            </div>
+            ${hasRoom
+              ? `<button class="btn btn-xs btn-primary" data-wifi-join="${esc(p.roomCode)}" data-wifi-name="${esc(p.name)}" type="button">🔗 Vào phòng</button>`
+              : `<button class="btn btn-xs btn-primary" data-wifi-pair="${esc(p.deviceId)}" data-wifi-name="${esc(p.name)}" type="button">⚡ Ghép đôi</button>`
+            }
+          </div>`;
+      }).join("");
+    }
+  }
+
+  if (quickEl) {
+    const inviteable = tgWifiPeers.filter((p) => p.roomCode !== tgRoomCode);
+    if (!inviteable.length) {
+      quickEl.innerHTML = `<span class="muted small">Không có thiết bị khác ngoài phòng trên cùng Wi-Fi.</span>`;
+    } else {
+      quickEl.innerHTML = inviteable.map((p) => `
+        <button class="btn btn-xs btn-ghost" data-wifi-pair="${esc(p.deviceId)}" data-wifi-name="${esc(p.name)}" type="button">
+          ⚡ Mời ${esc(p.name)}
+        </button>
+      `).join("");
+    }
+  }
+}
+
+async function sendWifiPairInvite(targetDeviceId, targetName = "bạn bè") {
+  try {
+    let code = tgRoomCode;
+    if (!code) {
+      code = await createTogetherRoom(false);
+    }
+    if (!code) return;
+    const invId = `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    await fbDbRequest(`wifi_invites/${encodeURIComponent(targetDeviceId)}`, {
+      method: "PUT",
+      body: {
+        id: invId,
+        fromDeviceId: myDeviceId,
+        fromName: tgMyDisplayName(),
+        fromDevice: tgMyDeviceLabel(),
+        roomCode: code,
+        createdAt: Date.now()
+      }
+    }, false);
+    toast(`📡 Đã gửi lời mời ghép đôi Wi-Fi tới ${targetName} (Phòng #${code})!`);
+  } catch {
+    toast("Không gửi được lời mời Wi-Fi — hãy kiểm tra Database Rules đã mở wifi_invites chưa.");
+  }
+}
+
+async function checkIncomingWifiInvites() {
+  if (!myDeviceId) return;
+  try {
+    const inv = await fbDbRequest(`wifi_invites/${encodeURIComponent(myDeviceId)}`, {}, false);
+    if (!inv || !inv.id || !inv.roomCode) return;
+    if (tgHandledInviteIds.has(inv.id)) return;
+    if (Date.now() - Number(inv.createdAt || 0) > 90000) return;
+    if (inv.roomCode === tgRoomCode) {
+      tgHandledInviteIds.add(inv.id);
+      return;
+    }
+    tgPendingInvite = inv;
+    tgHandledInviteIds.add(inv.id);
+    if ($("wifiInvTitle")) $("wifiInvTitle").textContent = `${inv.fromName || "Ai đó"} mời bạn nghe nhạc chung!`;
+    if ($("wifiInvDesc")) {
+      $("wifiInvDesc").textContent = `Thiết bị cùng mạng Wi-Fi (${inv.fromDevice || "Web"}) muốn ghép đôi vào phòng #${inv.roomCode} cùng bạn (có Voice Chat & Chat tin nhắn).`;
+    }
+    $("wifiInviteModal")?.classList.remove("hidden");
+    playOfficialNoticeSound("event");
+  } catch {}
+}
+
+async function clearMyWifiInvite() {
+  if (!myDeviceId) return;
+  try {
+    await fbDbRequest(`wifi_invites/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
+  } catch {}
+}
+
+/* ---------- Tạo / Tham gia / Rời phòng Nghe Nhạc Chung ---------- */
+function generate6DigitCode() {
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+async function createTogetherRoom(withAnim = true) {
+  if (!myDeviceId) ensureMyDeviceId();
+  const code = generate6DigitCode();
+  const curTrack = queue[queueIndex] || null;
+  const nowTrackPayload = curTrack ? {
+    id: curTrack.id,
+    title: curTrack.title || "YouTube Track",
+    author: curTrack.author || "YouTube",
+    thumb: curTrack.thumb || `https://i.ytimg.com/vi/${curTrack.id}/hqdefault.jpg`,
+    duration: Number(curTrack.duration || 0)
+  } : null;
+
+  const roomInit = {
+    code,
+    hostId: myDeviceId,
+    hostName: tgMyDisplayName(),
+    allowGuestControl: true,
+    createdAt: { ".sv": "timestamp" },
+    playback: {
+      track: nowTrackPayload,
+      isPlaying: Boolean(nowTrackPayload && wantsPlaying),
+      position: getCurrentPlayerPositionSec(),
+      updatedAt: { ".sv": "timestamp" },
+      updatedBy: myDeviceId,
+      updatedByName: tgMyDisplayName(),
+      seq: 1
+    },
+    members: {
+      [myDeviceId]: {
+        deviceId: myDeviceId,
+        name: tgMyDisplayName(),
+        device: tgMyDeviceLabel(),
+        inVoice: false,
+        muted: false,
+        lastSeen: Date.now()
+      }
+    }
+  };
+
+  try {
+    await fbDbRequest(`listen_rooms/${code}`, { method: "PUT", body: roomInit }, false);
+    if (withAnim) {
+      await playPairingAnimation({
+        modeLabel: "TẠO PHÒNG 6 SỐ",
+        rightLabel: `#${code}`,
+        title: `Phòng #${code} đã sẵn sàng!`,
+        sub: "Chia sẻ mã 6 số hoặc mời thiết bị cùng Wi-Fi để nghe chung"
+      });
+    }
+    await enterTogetherRoom(code, true);
+    await postRoomSystemMessage(`🎉 ${tgMyDisplayName()} đã tạo phòng nghe nhạc chung #${code}.`);
+    return code;
+  } catch {
+    toast("Không tạo được phòng — hãy đảm bảo bạn đã Publish Database Rules mới!");
+    return null;
+  }
+}
+
+async function joinTogetherRoomByCode(rawCode, pairSource = "MÃ 6 CHỮ SỐ", rightLabel = "") {
+  const code = String(rawCode || "").replace(/\D/g, "").slice(0, 6);
+  const errEl = $("tgLobbyError");
+  if (errEl) errEl.classList.add("hidden");
+  if (code.length !== 6) {
+    if (errEl) {
+      errEl.textContent = "Vui lòng nhập đủ 6 chữ số của mã phòng.";
+      errEl.classList.remove("hidden");
+    }
+    return false;
+  }
+  try {
+    const existing = await fbDbRequest(`listen_rooms/${code}`, {}, false);
+    if (!existing || !existing.hostId) {
+      if (errEl) {
+        errEl.textContent = `Không tìm thấy phòng #${code}. Kiểm tra lại mã 6 số hoặc tạo phòng mới.`;
+        errEl.classList.remove("hidden");
+      }
+      return false;
+    }
+
+    if (tgRoomCode && tgRoomCode !== code) {
+      await leaveTogetherRoom(true);
+    }
+
+    await fbDbRequest(`listen_rooms/${code}/members/${encodeURIComponent(myDeviceId)}`, {
+      method: "PUT",
+      body: {
+        deviceId: myDeviceId,
+        name: tgMyDisplayName(),
+        device: tgMyDeviceLabel(),
+        inVoice: false,
+        muted: false,
+        lastSeen: Date.now()
+      }
+    }, false);
+
+    await playPairingAnimation({
+      modeLabel: `GHÉP ĐÔI • ${pairSource}`,
+      rightLabel: rightLabel || `#${code}`,
+      title: `Đã ghép đôi vào phòng #${code}!`,
+      sub: "Đang đồng bộ bài hát hiện tại & kết nối phòng chat"
+    });
+
+    await enterTogetherRoom(code, false);
+    await postRoomSystemMessage(`🎧 ${tgMyDisplayName()} đã ghép đôi vào phòng.`);
+    return true;
+  } catch {
+    if (errEl) {
+      errEl.textContent = "Lỗi kết nối phòng — kiểm tra lại mạng hoặc Database Rules.";
+      errEl.classList.remove("hidden");
+    }
+    return false;
+  }
+}
+
+async function enterTogetherRoom(code, isCreator = false) {
+  tgRoomCode = code;
+  tgUnreadCount = 0;
+  tgLastAppliedSig = "";
+  tgProcessedSignals.clear();
+
+  $("tgLobbyView")?.classList.add("hidden");
+  $("tgRoomView")?.classList.remove("hidden");
+  $("tgRoomCodeText").textContent = code;
+  $("tgPillCode").textContent = code;
+  $("navTogetherBtn")?.classList.add("in-room");
+  $("mwTogetherBtn")?.classList.add("active-room");
+
+  await publishWifiPresence();
+  await fetchAndApplyRoomSnapshot(true);
+  startTogetherRoomListeners();
+  updateTogetherBadges();
+}
+
+async function leaveTogetherRoom(silent = false) {
+  const oldCode = tgRoomCode;
+  if (!oldCode) return;
+
+  await leaveVoiceChat(true);
+  stopTogetherRoomListeners();
+
+  try {
+    await postRoomSystemMessage(`👋 ${tgMyDisplayName()} đã rời phòng.`, oldCode);
+    await fbDbRequest(`listen_rooms/${oldCode}/members/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
+  } catch {}
+
+  tgRoomCode = null;
+  tgRoomData = null;
+  tgUnreadCount = 0;
+  tgLastChatId = "";
+  tgLastAppliedSig = "";
+
+  $("tgRoomView")?.classList.add("hidden");
+  $("tgLobbyView")?.classList.remove("hidden");
+  $("togetherMiniPill")?.classList.add("hidden");
+  $("navTogetherBtn")?.classList.remove("in-room");
+  $("mwTogetherBtn")?.classList.remove("active-room");
+
+  await publishWifiPresence();
+  updateTogetherBadges();
+  if (!silent) toast(`Đã rời phòng nghe chung #${oldCode}`);
+}
+
+function stopTogetherRoomListeners() {
+  if (tgRoomEventSource) {
+    try { tgRoomEventSource.close(); } catch {}
+    tgRoomEventSource = null;
+  }
+  if (tgRoomPollTimer) { clearInterval(tgRoomPollTimer); tgRoomPollTimer = null; }
+  if (tgHeartbeatTimer) { clearInterval(tgHeartbeatTimer); tgHeartbeatTimer = null; }
+  if (tgUiClockTimer) { clearInterval(tgUiClockTimer); tgUiClockTimer = null; }
+}
+
+function startTogetherRoomListeners() {
+  stopTogetherRoomListeners();
+  if (!tgRoomCode) return;
+
+  // Polling nhanh + SSE cho độ ổn định tối đa trên mọi trình duyệt
+  tgRoomPollTimer = setInterval(() => {
+    if (tgRoomCode) fetchAndApplyRoomSnapshot(false);
+  }, 2400);
+
+  if (typeof EventSource !== "undefined") {
+    try {
+      const es = new EventSource(`${FIREBASE_DB_URL}/listen_rooms/${tgRoomCode}.json`);
+      const onEv = () => {
+        if (tgRoomCode) fetchAndApplyRoomSnapshot(false);
+      };
+      es.addEventListener("put", onEv);
+      es.addEventListener("patch", onEv);
+      es.onerror = () => {
+        try { es.close(); } catch {}
+        tgRoomEventSource = null;
+      };
+      tgRoomEventSource = es;
+    } catch {}
+  }
+
+  tgHeartbeatTimer = setInterval(async () => {
+    if (!tgRoomCode || !myDeviceId) return;
+    try {
+      await fbDbRequest(`listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}`, {
+        method: "PATCH",
+        body: {
+          name: tgMyDisplayName(),
+          inVoice: tgInVoice,
+          muted: tgMicMuted,
+          lastSeen: Date.now()
+        }
+      }, false);
+    } catch {}
+  }, 12000);
+
+  tgUiClockTimer = setInterval(updateTogetherPlayerProgressUI, 600);
+}
+
+async function fetchAndApplyRoomSnapshot(forceSyncPlayback = false) {
+  if (!tgRoomCode) return;
+  try {
+    const data = await fbDbRequest(`listen_rooms/${tgRoomCode}`, {}, false);
+    if (!data) return;
+    tgRoomData = data;
+    renderTogetherRoomUI();
+    if (data.playback) {
+      applyRemotePlayback(data.playback, forceSyncPlayback);
+    }
+    if (tgInVoice) {
+      syncVoicePeersWithRoomMembers();
+    }
+  } catch {}
+}
+
+/* ---------- Đồng bộ Phát Nhạc (Track / Play / Pause / Seek) ---------- */
+async function publishRoomPlayback(partial) {
+  if (!tgRoomCode || !tgCanControlMusic() || tgApplyingSync) return;
+  const prevSeq = Number(tgRoomData?.playback?.seq || 0);
+  const curTrack = partial.track !== undefined
+    ? partial.track
+    : (queue[queueIndex] ? {
+        id: queue[queueIndex].id,
+        title: queue[queueIndex].title || "YouTube",
+        author: queue[queueIndex].author || "YouTube",
+        thumb: queue[queueIndex].thumb || `https://i.ytimg.com/vi/${queue[queueIndex].id}/hqdefault.jpg`,
+        duration: Number(queue[queueIndex].duration || 0)
+      } : tgRoomData?.playback?.track || null);
+
+  const payload = {
+    track: curTrack,
+    isPlaying: partial.isPlaying !== undefined ? Boolean(partial.isPlaying) : Boolean(wantsPlaying),
+    position: partial.position !== undefined ? Number(partial.position) : getCurrentPlayerPositionSec(),
+    updatedAt: { ".sv": "timestamp" },
+    updatedBy: myDeviceId,
+    updatedByName: tgMyDisplayName(),
+    seq: prevSeq + 1
+  };
+  tgLastAppliedSig = `${payload.seq}:${payload.track?.id || ""}:${payload.isPlaying}`;
+  try {
+    await fbDbRequest(`listen_rooms/${tgRoomCode}/playback`, { method: "PUT", body: payload }, false);
+  } catch {}
+}
+
+function togetherNotifyTrackChange(track, position = 0, isPlaying = true) {
+  if (!tgRoomCode || tgApplyingSync) return;
+  if (!tgCanControlMusic()) {
+    toast("Chủ phòng đang khóa quyền đổi bài của thành viên.");
+    return;
+  }
+  publishRoomPlayback({
+    track: {
+      id: track.id,
+      title: track.title || "YouTube",
+      author: track.author || "YouTube",
+      thumb: track.thumb || `https://i.ytimg.com/vi/${track.id}/hqdefault.jpg`,
+      duration: Number(track.duration || 0)
+    },
+    position,
+    isPlaying
+  });
+  postRoomSystemMessage(`🎵 ${tgMyDisplayName()} đã phát bài: ${track.title || "Bài hát mới"}`);
+}
+
+function togetherNotifyPlayState(isPlaying) {
+  if (!tgRoomCode || tgApplyingSync || !tgCanControlMusic()) return;
+  publishRoomPlayback({ isPlaying, position: getCurrentPlayerPositionSec() });
+}
+
+function togetherNotifySeek(sec) {
+  if (!tgRoomCode || tgApplyingSync || !tgCanControlMusic()) return;
+  if (tgSeekSyncTimer) clearTimeout(tgSeekSyncTimer);
+  tgSeekSyncTimer = setTimeout(() => {
+    publishRoomPlayback({ position: sec, isPlaying: wantsPlaying });
+  }, 260);
+}
+
+async function applyRemotePlayback(pb, force = false) {
+  if (!pb || !pb.track || !pb.track.id) return;
+  const sig = `${pb.seq || 0}:${pb.track.id}:${pb.isPlaying}`;
+  if (!force && pb.updatedBy === myDeviceId && sig === tgLastAppliedSig) return;
+  if (!force && sig === tgLastAppliedSig) return;
+
+  tgLastAppliedSig = sig;
+  tgApplyingSync = true;
+  try {
+    const currentId = queue[queueIndex]?.id || "";
+    const elapsed = pb.isPlaying && pb.updatedAt
+      ? Math.max(0, Math.min(600, (Date.now() - Number(pb.updatedAt)) / 1000))
+      : 0;
+    const expectedPos = Math.max(0, Number(pb.position || 0) + elapsed);
+
+    if (currentId !== pb.track.id) {
+      const idx = queue.findIndex((t) => t.id === pb.track.id);
+      if (idx >= 0) {
+        queueIndex = idx;
+      } else {
+        queue.unshift(pb.track);
+        queueIndex = 0;
+        writeLS(STORAGE.QUEUE, queue);
+      }
+      await loadAndPlayTrack(queue[queueIndex], true);
+      if (expectedPos > 1.8) {
+        setTimeout(() => seekLocalPlayerTo(expectedPos), 850);
+      }
+      if (!pb.isPlaying) {
+        setTimeout(() => {
+          wantsPlaying = false;
+          if (activePlayMode === "audio") $("mwAudio")?.pause();
+          else if (activePlayMode === "iframe" && ytPlayer?.pauseVideo) ytPlayer.pauseVideo();
+          $("mwPlayBtn").textContent = "▶";
+          $("mwMiniPlayBtn").textContent = "▶";
+        }, 700);
+      }
+    } else {
+      const localPos = getCurrentPlayerPositionSec();
+      if (force || Math.abs(localPos - expectedPos) > 2.4) {
+        seekLocalPlayerTo(expectedPos);
+      }
+      if (pb.isPlaying && !wantsPlaying) {
+        wantsPlaying = true;
+        if (activePlayMode === "audio") $("mwAudio")?.play().catch(() => {});
+        else if (activePlayMode === "iframe" && ytPlayer?.playVideo) ytPlayer.playVideo();
+        $("mwPlayBtn").textContent = "⏸";
+        $("mwMiniPlayBtn").textContent = "⏸";
+      } else if (!pb.isPlaying && wantsPlaying) {
+        wantsPlaying = false;
+        if (activePlayMode === "audio") $("mwAudio")?.pause();
+        else if (activePlayMode === "iframe" && ytPlayer?.pauseVideo) ytPlayer.pauseVideo();
+        $("mwPlayBtn").textContent = "▶";
+        $("mwMiniPlayBtn").textContent = "▶";
+      }
+    }
+  } finally {
+    setTimeout(() => { tgApplyingSync = false; }, 350);
+  }
+}
+
+/* ---------- Giao diện phòng & Chat trong phòng ---------- */
+function getActiveRoomMembers() {
+  if (!tgRoomData?.members) return [];
+  const now = Date.now();
+  return Object.values(tgRoomData.members)
+    .filter((m) => m && m.deviceId && (m.deviceId === myDeviceId || now - Number(m.lastSeen || 0) < 60000))
+    .sort((a, b) => (a.deviceId === tgRoomData.hostId ? -1 : b.deviceId === tgRoomData.hostId ? 1 : String(a.name || "").localeCompare(String(b.name || ""))));
+}
+
+function updateTogetherBadges() {
+  const navBadge = $("navTogetherBadge");
+  const pill = $("togetherMiniPill");
+  const pillMembers = $("tgPillMembers");
+  const pillUnread = $("tgPillUnread");
+  const pillMic = $("tgPillMicBtn");
+  const modalHidden = $("togetherModal")?.classList.contains("hidden");
+
+  const membersCount = tgRoomCode ? Math.max(1, getActiveRoomMembers().length) : 0;
+
+  if (navBadge) {
+    if (tgRoomCode) {
+      navBadge.textContent = tgUnreadCount > 0 ? String(tgUnreadCount) : String(membersCount);
+      navBadge.classList.toggle("unread", tgUnreadCount > 0);
+      navBadge.classList.remove("hidden");
+    } else {
+      navBadge.classList.add("hidden");
+    }
+  }
+
+  if (pill) {
+    pill.classList.toggle("hidden", !(tgRoomCode && modalHidden));
+  }
+  if (pillMembers) pillMembers.textContent = String(membersCount);
+  if (pillUnread) {
+    pillUnread.textContent = String(tgUnreadCount);
+    pillUnread.classList.toggle("hidden", tgUnreadCount <= 0);
+  }
+  if (pillMic) {
+    pillMic.classList.toggle("hidden", !tgInVoice);
+    pillMic.textContent = tgMicMuted ? "🔇" : "🎤";
+  }
+}
+
+function updateTogetherPlayerProgressUI() {
+  if (!tgRoomCode) return;
+  const cur = getCurrentPlayerPositionSec();
+  const dur = getCurrentPlayerDurationSec();
+  if ($("tgCurTime")) $("tgCurTime").textContent = fmtTime(cur);
+  if ($("tgDurTime")) $("tgDurTime").textContent = fmtTime(dur);
+  if ($("tgSeekBar") && dur > 0 && document.activeElement !== $("tgSeekBar")) {
+    $("tgSeekBar").value = String(Math.min(100, Math.round((cur / dur) * 100)));
+  }
+  if ($("tgPlayPauseBtn")) {
+    $("tgPlayPauseBtn").textContent = wantsPlaying ? "⏸" : "▶";
+  }
+}
+
+function renderTogetherRoomUI() {
+  if (!tgRoomCode || !tgRoomData) return;
+
+  const isHost = tgIsHost();
+  if ($("tgRoleBadge")) {
+    $("tgRoleBadge").textContent = isHost ? "👑 CHỦ PHÒNG" : "🎧 THÀNH VIÊN";
+    $("tgRoleBadge").className = `role-badge ${isHost ? "admin" : "member"}`;
+  }
+  if ($("tgGuestCtrlWrap")) {
+    $("tgGuestCtrlWrap").classList.toggle("hidden", !isHost);
+  }
+  if ($("tgAllowGuestCtrl") && document.activeElement !== $("tgAllowGuestCtrl")) {
+    $("tgAllowGuestCtrl").checked = tgRoomData.allowGuestControl !== false;
+  }
+
+  // Track strip
+  const pb = tgRoomData.playback;
+  if (pb?.track) {
+    if ($("tgTrackThumb")) $("tgTrackThumb").src = safeUrl(pb.track.thumb || "logo.jpg");
+    if ($("tgTrackTitle")) $("tgTrackTitle").textContent = pb.track.title || "Đang phát";
+    if ($("tgTrackMeta")) {
+      $("tgTrackMeta").textContent = `${pb.track.author || "YouTube"} • ${pb.isPlaying ? "Đang phát đồng bộ" : "Đang tạm dừng"}${pb.updatedByName ? ` • bởi ${pb.updatedByName}` : ""}`;
+    }
+  } else {
+    if ($("tgTrackTitle")) $("tgTrackTitle").textContent = "Chưa có bài hát nào trong phòng";
+    if ($("tgTrackMeta")) $("tgTrackMeta").textContent = "Bấm \"🎵 Chọn bài\" để mở trình tìm kiếm nhạc YouTube & phát chung!";
+  }
+  updateTogetherPlayerProgressUI();
+
+  // Members & Voice cards
+  const members = getActiveRoomMembers();
+  if ($("tgMemberCount")) $("tgMemberCount").textContent = String(members.length);
+  const grid = $("tgMembersGrid");
+  if (grid) {
+    grid.innerHTML = members.map((m) => {
+      const isMe = m.deviceId === myDeviceId;
+      const speaking = Boolean(tgSpeakingMap.get(m.deviceId));
+      const voiceCls = m.inVoice ? (m.muted ? "in-voice muted-mic" : "in-voice") : "";
+      const voiceLabel = m.inVoice
+        ? (m.muted ? "🔇 Đã tắt mic" : speaking ? "🗣️ Đang nói..." : "🎙️ Trong Voice")
+        : "🎧 Chỉ nghe";
+      const initials = (m.name || "U").replace(/^@/, "").slice(0, 2).toUpperCase();
+      return `
+        <div class="tg-member-card ${voiceCls} ${speaking ? "speaking" : ""}" data-peer="${esc(m.deviceId)}">
+          <div class="tg-member-avatar">${esc(initials)}</div>
+          <div class="tg-member-name">${m.deviceId === tgRoomData.hostId ? "👑 " : ""}${esc(m.name || "Khách")}${isMe ? " (Bạn)" : ""}</div>
+          <span class="tg-member-voice-tag">${voiceLabel}</span>
+        </div>`;
+    }).join("");
+  }
+
+  // Room Chat (strictly ordered by Firebase Push ID + Server Timestamp)
+  renderTogetherChatMessages();
+  renderWifiDevicesUI();
+  updateTogetherBadges();
+}
+
+function renderTogetherChatMessages() {
+  const box = $("tgChatMessages");
+  if (!box || !tgRoomData) return;
+  const raw = tgRoomData.chat || {};
+  const list = Object.entries(raw)
+    .filter(([, m]) => m && typeof m === "object" && m.text)
+    .map(([id, m]) => ({
+      id,
+      senderId: String(m.senderId || ""),
+      senderName: String(m.senderName || "Khách"),
+      text: String(m.text),
+      type: m.type || "msg",
+      createdAtMs: Number(m.createdAtMs) || 0
+    }))
+    .sort(compareChatOrder);
+
+  const latest = list.length ? list[list.length - 1] : null;
+  const modalHidden = $("togetherModal")?.classList.contains("hidden");
+  if (latest && latest.id !== tgLastChatId) {
+    if (tgLastChatId && modalHidden && latest.senderId !== myDeviceId) {
+      tgUnreadCount++;
+    }
+    tgLastChatId = latest.id;
+  }
+
+  if (!list.length) {
+    box.innerHTML = `<div class="muted small center" style="padding:20px 0;">Chào mừng đến phòng nghe nhạc chung #${esc(tgRoomCode)}!</div>`;
+    return;
+  }
+
+  const prevScrollBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  box.innerHTML = list.map((m) => {
+    if (m.type === "system") {
+      return `<div class="chat-sys-line">${esc(m.text)}</div>`;
+    }
+    const isMine = m.senderId === myDeviceId;
+    return `
+      <div class="chat-bubble ${isMine ? "from-me" : "from-other"}">
+        <div class="chat-bubble-head">
+          <strong>${esc(isMine ? "Bạn" : m.senderName)}</strong>
+          <span>${m.createdAtMs ? fmtClockTime(m.createdAtMs) : ""}</span>
+        </div>
+        <div class="chat-bubble-text">${esc(m.text)}</div>
+      </div>`;
+  }).join("");
+
+  if (prevScrollBottom) box.scrollTop = box.scrollHeight;
+}
+
+async function postRoomSystemMessage(text, codeOverride = null) {
+  const code = codeOverride || tgRoomCode;
+  if (!code) return;
+  try {
+    await fbDbRequest(`listen_rooms/${code}/chat`, {
+      method: "POST",
+      body: {
+        type: "system",
+        senderId: "system",
+        senderName: "Hệ thống",
+        text: String(text).slice(0, 300),
+        createdAtMs: { ".sv": "timestamp" }
+      }
+    }, false);
+  } catch {}
+}
+
+async function sendRoomChatMessage(text) {
+  const clean = String(text || "").trim();
+  if (!clean || !tgRoomCode) return;
+  try {
+    await fbDbRequest(`listen_rooms/${tgRoomCode}/chat`, {
+      method: "POST",
+      body: {
+        type: "msg",
+        senderId: myDeviceId,
+        senderName: tgMyDisplayName(),
+        text: clean.slice(0, 500),
+        createdAtMs: { ".sv": "timestamp" }
+      }
+    }, false);
+    await fetchAndApplyRoomSnapshot(false);
+  } catch {
+    toast("Không gửi được tin nhắn phòng — thử lại sau!");
+  }
+}
+
+/* ---------- PHÒNG VOICE CHAT (WEBRTC MESH AUDIO) ---------- */
+function setupSpeakingMeter(peerId, stream) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!tgAudioCtxForMeter || tgAudioCtxForMeter.state === "closed") {
+      tgAudioCtxForMeter = new AudioCtx();
+    }
+    const src = tgAudioCtxForMeter.createMediaStreamSource(stream);
+    const analyser = tgAudioCtxForMeter.createAnalyser();
+    analyser.fftSize = 256;
+    src.connect(analyser);
+    const data = new Uint8Array(analyser.frequencyBinCount);
+
+    const check = () => {
+      if (!tgInVoice) return;
+      if (peerId === myDeviceId && tgMicMuted) {
+        tgSpeakingMap.set(peerId, false);
+      } else {
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) sum += data[i];
+        const avg = sum / data.length;
+        const speaking = avg > 16;
+        if (tgSpeakingMap.get(peerId) !== speaking) {
+          tgSpeakingMap.set(peerId, speaking);
+          const card = document.querySelector(`.tg-member-card[data-peer="${CSS.escape(peerId)}"]`);
+          if (card) card.classList.toggle("speaking", speaking);
+        }
+      }
+      setTimeout(check, 160);
+    };
+    check();
+  } catch {}
+}
+
+async function joinVoiceChat() {
+  if (!tgRoomCode || tgInVoice) return;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    toast("Trình duyệt không hỗ trợ Voice Chat (cần chạy trên HTTPS hoặc localhost).");
+    return;
+  }
+  try {
+    tgLocalStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false
+    });
+  } catch {
+    toast("Không truy cập được Micro! Hãy cấp quyền Micro cho trình duyệt rồi thử lại.");
+    return;
+  }
+
+  tgInVoice = true;
+  tgMicMuted = false;
+  tgDeafened = false;
+  tgProcessedSignals.clear();
+
+  setupSpeakingMeter(myDeviceId, tgLocalStream);
+  updateVoiceControlsUI();
+
+  try {
+    await fbDbRequest(`listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}`, {
+      method: "PATCH",
+      body: { inVoice: true, muted: false, lastSeen: Date.now() }
+    }, false);
+    await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
+  } catch {}
+
+  await postRoomSystemMessage(`🎙️ ${tgMyDisplayName()} đã tham gia kênh Voice Chat.`);
+  tgVoiceSignalPollTimer = setInterval(pollVoiceSignals, 1100);
+  await fetchAndApplyRoomSnapshot(false);
+  syncVoicePeersWithRoomMembers();
+}
+
+async function leaveVoiceChat(silent = false) {
+  if (!tgInVoice && !tgLocalStream) return;
+  tgInVoice = false;
+  tgMicMuted = false;
+  if (tgVoiceSignalPollTimer) {
+    clearInterval(tgVoiceSignalPollTimer);
+    tgVoiceSignalPollTimer = null;
+  }
+  tgPeerConns.forEach((pc) => {
+    try { pc.close(); } catch {}
+  });
+  tgPeerConns.clear();
+  tgRemoteAudios.forEach((el) => {
+    try { el.srcObject = null; el.remove(); } catch {}
+  });
+  tgRemoteAudios.clear();
+  tgSpeakingMap.clear();
+  if (tgLocalStream) {
+    tgLocalStream.getTracks().forEach((t) => t.stop());
+    tgLocalStream = null;
+  }
+  updateVoiceControlsUI();
+
+  if (tgRoomCode) {
+    try {
+      await fbDbRequest(`listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}`, {
+        method: "PATCH",
+        body: { inVoice: false, muted: false, lastSeen: Date.now() }
+      }, false);
+      await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
+    } catch {}
+    if (!silent) await postRoomSystemMessage(`📞 ${tgMyDisplayName()} đã rời Voice Chat.`);
+  }
+}
+
+function updateVoiceControlsUI() {
+  $("tgVoiceJoinBtn")?.classList.toggle("hidden", tgInVoice);
+  $("tgVoiceActiveBar")?.classList.toggle("hidden", !tgInVoice);
+  if ($("tgVoiceStateBadge")) {
+    $("tgVoiceStateBadge").textContent = tgInVoice
+      ? (tgMicMuted ? "🔇 Đã tắt Micro" : "🟢 Đang kết nối Voice")
+      : "Chưa vào Voice";
+  }
+  if ($("tgMicToggleBtn")) {
+    $("tgMicToggleBtn").textContent = tgMicMuted ? "🔇 Mic: Tắt" : "🎤 Mic: Bật";
+    $("tgMicToggleBtn").classList.toggle("btn-danger", tgMicMuted);
+  }
+  if ($("tgDeafenBtn")) {
+    $("tgDeafenBtn").textContent = tgDeafened ? "🔇 Loa: Tắt" : "🔊 Loa: Bật";
+  }
+  updateTogetherBadges();
+}
+
+function toggleVoiceMic() {
+  if (!tgInVoice || !tgLocalStream) return;
+  tgMicMuted = !tgMicMuted;
+  tgLocalStream.getAudioTracks().forEach((t) => { t.enabled = !tgMicMuted; });
+  updateVoiceControlsUI();
+  if (tgRoomCode) {
+    fbDbRequest(`listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}`, {
+      method: "PATCH",
+      body: { muted: tgMicMuted, lastSeen: Date.now() }
+    }, false).catch(() => {});
+  }
+}
+
+function toggleVoiceDeafen() {
+  tgDeafened = !tgDeafened;
+  tgRemoteAudios.forEach((audio) => {
+    audio.muted = tgDeafened;
+  });
+  updateVoiceControlsUI();
+}
+
+async function sendVoiceSignal(targetPeerId, type, data) {
+  if (!tgRoomCode) return;
+  try {
+    await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(targetPeerId)}`, {
+      method: "POST",
+      body: {
+        from: myDeviceId,
+        type,
+        data,
+        ts: Date.now()
+      }
+    }, false);
+  } catch {}
+}
+
+function createOrGetVoicePeer(peerId) {
+  if (tgPeerConns.has(peerId)) return tgPeerConns.get(peerId);
+  const pc = new RTCPeerConnection({ iceServers: TG_ICE_SERVERS });
+  if (tgLocalStream) {
+    tgLocalStream.getTracks().forEach((track) => pc.addTrack(track, tgLocalStream));
+  }
+  pc.onicecandidate = (e) => {
+    if (e.candidate) {
+      sendVoiceSignal(peerId, "ice", e.candidate.toJSON());
+    }
+  };
+  pc.ontrack = (e) => {
+    const stream = e.streams[0];
+    if (!stream) return;
+    let audioEl = tgRemoteAudios.get(peerId);
+    if (!audioEl) {
+      audioEl = document.createElement("audio");
+      audioEl.autoplay = true;
+      audioEl.playsInline = true;
+      $("tgVoiceAudioPool")?.appendChild(audioEl);
+      tgRemoteAudios.set(peerId, audioEl);
+    }
+    audioEl.srcObject = stream;
+    audioEl.volume = tgVoiceVolume;
+    audioEl.muted = tgDeafened;
+    audioEl.play().catch(() => {});
+    setupSpeakingMeter(peerId, stream);
+  };
+  pc.onconnectionstatechange = () => {
+    if (["failed", "closed", "disconnected"].includes(pc.connectionState)) {
+      if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+        cleanupVoicePeer(peerId);
+      }
+    }
+  };
+  tgPeerConns.set(peerId, pc);
+  return pc;
+}
+
+function cleanupVoicePeer(peerId) {
+  const pc = tgPeerConns.get(peerId);
+  if (pc) {
+    try { pc.close(); } catch {}
+    tgPeerConns.delete(peerId);
+  }
+  const el = tgRemoteAudios.get(peerId);
+  if (el) {
+    try { el.srcObject = null; el.remove(); } catch {}
+    tgRemoteAudios.delete(peerId);
+  }
+  tgSpeakingMap.delete(peerId);
+}
+
+async function syncVoicePeersWithRoomMembers() {
+  if (!tgInVoice || !tgRoomCode) return;
+  const activeVoicePeers = new Set(
+    getActiveRoomMembers()
+      .filter((m) => m.inVoice && m.deviceId !== myDeviceId)
+      .map((m) => m.deviceId)
+  );
+
+  // Dọn peer đã thoát voice
+  for (const existingPeer of Array.from(tgPeerConns.keys())) {
+    if (!activeVoicePeers.has(existingPeer)) cleanupVoicePeer(existingPeer);
+  }
+
+  // Thiết lập kết nối với peer mới (chỉ máy có ID nhỏ hơn chủ động gửi offer để tránh đụng độ)
+  for (const peerId of activeVoicePeers) {
+    if (!tgPeerConns.has(peerId) && myDeviceId < peerId) {
+      const pc = createOrGetVoicePeer(peerId);
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await sendVoiceSignal(peerId, "offer", pc.localDescription.toJSON());
+      } catch {}
+    }
+  }
+}
+
+async function pollVoiceSignals() {
+  if (!tgInVoice || !tgRoomCode) return;
+  try {
+    const raw = await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}`, {}, false);
+    if (!raw || typeof raw !== "object") return;
+    const entries = Object.entries(raw);
+    for (const [sigId, sig] of entries) {
+      if (tgProcessedSignals.has(sigId)) continue;
+      tgProcessedSignals.add(sigId);
+      if (!sig || !sig.from || sig.from === myDeviceId) continue;
+
+      const peerId = sig.from;
+      const pc = createOrGetVoicePeer(peerId);
+      try {
+        if (sig.type === "offer") {
+          await pc.setRemoteDescription(new RTCSessionDescription(sig.data));
+          const ans = await pc.createAnswer();
+          await pc.setLocalDescription(ans);
+          await sendVoiceSignal(peerId, "answer", pc.localDescription.toJSON());
+        } else if (sig.type === "answer") {
+          if (pc.signalingState === "have-local-offer") {
+            await pc.setRemoteDescription(new RTCSessionDescription(sig.data));
+          }
+        } else if (sig.type === "ice" && sig.data) {
+          await pc.addIceCandidate(new RTCIceCandidate(sig.data));
+        }
+      } catch {}
+
+      // Xóa signal đã xử lý để giữ DB nhẹ
+      fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}/${encodeURIComponent(sigId)}`, {
+        method: "DELETE"
+      }, false).catch(() => {});
+    }
+  } catch {}
+}
+
+/* ---------- Khởi tạo sự kiện Listen Together ---------- */
+function openTogetherModal() {
+  tgUnreadCount = 0;
+  $("togetherModal")?.classList.remove("hidden");
+  updateTogetherBadges();
+  scanSameWifiDevices();
+  if (tgRoomCode) {
+    renderTogetherRoomUI();
+  }
+}
+
+function closeTogetherModal() {
+  $("togetherModal")?.classList.add("hidden");
+  updateTogetherBadges();
+}
+
+function bindTogetherOtpInputs() {
+  const digits = Array.from(document.querySelectorAll("#tgOtpGroup .otp-digit"));
+  digits.forEach((inp, idx) => {
+    inp.addEventListener("input", () => {
+      const clean = inp.value.replace(/\D/g, "");
+      if (clean.length > 1) {
+        clean.slice(0, 6).split("").forEach((ch, k) => {
+          if (digits[k]) digits[k].value = ch;
+        });
+        digits[Math.min(5, clean.length - 1)]?.focus();
+        return;
+      }
+      inp.value = clean;
+      if (clean && idx < digits.length - 1) digits[idx + 1].focus();
+    });
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Backspace" && !inp.value && idx > 0) {
+        digits[idx - 1].focus();
+      }
+      if (e.key === "Enter") {
+        $("tgJoinRoomBtn")?.click();
+      }
+    });
+    inp.addEventListener("paste", (e) => {
+      const pasted = (e.clipboardData?.getData("text") || "").replace(/\D/g, "").slice(0, 6);
+      if (pasted.length) {
+        e.preventDefault();
+        pasted.split("").forEach((ch, k) => {
+          if (digits[k]) digits[k].value = ch;
+        });
+        digits[Math.min(5, pasted.length - 1)]?.focus();
+      }
+    });
+  });
+}
+
+function initListenTogetherSystem() {
+  bindTogetherOtpInputs();
+
+  $("navTogetherBtn")?.addEventListener("click", openTogetherModal);
+  $("mwTogetherBtn")?.addEventListener("click", openTogetherModal);
+  $("tgPillOpenBtn")?.addEventListener("click", openTogetherModal);
+  $("tgPillMicBtn")?.addEventListener("click", toggleVoiceMic);
+  $("tgCloseBtn")?.addEventListener("click", closeTogetherModal);
+  $("togetherModal")?.addEventListener("click", (e) => {
+    if (e.target === $("togetherModal")) closeTogetherModal();
+  });
+
+  $("tgCreateRoomBtn")?.addEventListener("click", () => createTogetherRoom(true));
+  $("tgJoinRoomBtn")?.addEventListener("click", () => {
+    const code = Array.from(document.querySelectorAll("#tgOtpGroup .otp-digit")).map((i) => i.value).join("");
+    joinTogetherRoomByCode(code, "MÃ 6 CHỮ SỐ");
+  });
+  $("tgScanWifiBtn")?.addEventListener("click", () => {
+    toast("📡 Đang quét lại các thiết bị cùng mạng Wi-Fi...");
+    scanSameWifiDevices();
+  });
+
+  // Click delegate cho danh sách Wi-Fi (cả ở Lobby và trong Phòng)
+  const onWifiClick = (e) => {
+    const joinBtn = e.target.closest("[data-wifi-join]");
+    if (joinBtn) {
+      joinTogetherRoomByCode(joinBtn.dataset.wifiJoin, "CÙNG WI-FI", joinBtn.dataset.wifiName || "Cùng Wi-Fi");
+      return;
+    }
+    const pairBtn = e.target.closest("[data-wifi-pair]");
+    if (pairBtn) {
+      sendWifiPairInvite(pairBtn.dataset.wifiPair, pairBtn.dataset.wifiName || "bạn bè");
+    }
+  };
+  $("tgWifiList")?.addEventListener("click", onWifiClick);
+  $("tgRoomWifiQuick")?.addEventListener("click", onWifiClick);
+
+  // Room header controls
+  $("tgCopyCodeBtn")?.addEventListener("click", async () => {
+    if (!tgRoomCode) return;
+    const ok = await copyText(tgRoomCode);
+    toast(ok ? `📋 Đã sao chép mã phòng: ${tgRoomCode}` : `Mã phòng của bạn: ${tgRoomCode}`);
+  });
+  $("tgLeaveRoomBtn")?.addEventListener("click", () => leaveTogetherRoom(false));
+  $("tgAllowGuestCtrl")?.addEventListener("change", async () => {
+    if (!tgRoomCode || !tgIsHost()) return;
+    try {
+      await fbDbRequest(`listen_rooms/${tgRoomCode}`, {
+        method: "PATCH",
+        body: { allowGuestControl: $("tgAllowGuestCtrl").checked }
+      }, false);
+      toast($("tgAllowGuestCtrl").checked ? "Đã mở quyền đổi bài cho mọi người." : "Chỉ Chủ phòng mới được đổi bài.");
+    } catch {}
+  });
+
+  // Synced music controls inside room
+  $("tgPlayPauseBtn")?.addEventListener("click", () => {
+    if (!tgCanControlMusic()) return toast("Chỉ Chủ phòng mới có quyền điều khiển nhạc.");
+    togglePlayPause(false);
+  });
+  $("tgPrevBtn")?.addEventListener("click", () => {
+    if (!tgCanControlMusic()) return toast("Chỉ Chủ phòng mới có quyền đổi bài.");
+    playPrev();
+  });
+  $("tgNextBtn")?.addEventListener("click", () => {
+    if (!tgCanControlMusic()) return toast("Chỉ Chủ phòng mới có quyền đổi bài.");
+    playNext();
+  });
+  $("tgForceSyncBtn")?.addEventListener("click", () => {
+    fetchAndApplyRoomSnapshot(true);
+    toast("↻ Đã đồng bộ lại bài hát theo phòng!");
+  });
+  $("tgOpenPickerBtn")?.addEventListener("click", () => {
+    closeTogetherModal();
+    $("musicWidget")?.classList.remove("hidden");
+    $("mwMiniBar")?.classList.add("hidden");
+    $("mwFull")?.classList.remove("hidden");
+    $("mwSearchInput")?.focus();
+    toast("🎵 Tìm và bấm phát bất kỳ bài nào — cả phòng sẽ tự động nghe cùng bạn!");
+  });
+  $("tgSeekBar")?.addEventListener("input", () => {
+    if (!tgCanControlMusic()) return;
+    const dur = getCurrentPlayerDurationSec();
+    if (!dur) return;
+    const sec = (Number($("tgSeekBar").value) / 100) * dur;
+    seekLocalPlayerTo(sec);
+    togetherNotifySeek(sec);
+  });
+
+  // Voice chat controls
+  $("tgVoiceJoinBtn")?.addEventListener("click", joinVoiceChat);
+  $("tgVoiceLeaveBtn")?.addEventListener("click", () => leaveVoiceChat(false));
+  $("tgMicToggleBtn")?.addEventListener("click", toggleVoiceMic);
+  $("tgDeafenBtn")?.addEventListener("click", toggleVoiceDeafen);
+  $("tgVoiceVolume")?.addEventListener("input", () => {
+    tgVoiceVolume = Number($("tgVoiceVolume").value) || 0.9;
+    tgRemoteAudios.forEach((a) => { a.volume = tgVoiceVolume; });
+  });
+
+  // Room chat + quick reactions
+  $("tgChatForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const inp = $("tgChatInput");
+    const val = inp.value.trim();
+    if (!val) return;
+    inp.value = "";
+    await sendRoomChatMessage(val);
+    inp.focus();
+  });
+  document.querySelectorAll(".react-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (tgRoomCode) sendRoomChatMessage(btn.dataset.react || "🎵");
+    });
+  });
+
+  // Incoming Wi-Fi Invite Modal actions
+  $("wifiInvDeclineBtn")?.addEventListener("click", async () => {
+    $("wifiInviteModal")?.classList.add("hidden");
+    tgPendingInvite = null;
+    await clearMyWifiInvite();
+  });
+  $("wifiInvAcceptBtn")?.addEventListener("click", async () => {
+    const inv = tgPendingInvite;
+    $("wifiInviteModal")?.classList.add("hidden");
+    tgPendingInvite = null;
+    await clearMyWifiInvite();
+    if (inv?.roomCode) {
+      $("togetherModal")?.classList.remove("hidden");
+      await joinTogetherRoomByCode(inv.roomCode, "CÙNG MẠNG WI-FI", inv.fromName || "Cùng Wi-Fi");
+    }
+  });
+
+  // Background Wi-Fi presence & invite checker
+  setTimeout(() => {
+    publishWifiPresence();
+    checkIncomingWifiInvites();
+  }, 2200);
+
+  tgWifiPollTimer = setInterval(() => {
+    if (!document.hidden) {
+      publishWifiPresence();
+      if (!$("togetherModal")?.classList.contains("hidden")) {
+        scanSameWifiDevices();
+      }
+    }
+  }, 15000);
+
+  tgInvitePollTimer = setInterval(() => {
+    if (!document.hidden) checkIncomingWifiInvites();
+  }, 4500);
+
+  window.addEventListener("beforeunload", () => {
+    if (tgRoomCode && myDeviceId) {
+      try {
+        fetch(`${FIREBASE_DB_URL}/listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}.json`, {
+          method: "DELETE",
+          keepalive: true
+        });
+      } catch {}
+    }
+    if (tgWifiHash && myDeviceId) {
+      try {
+        fetch(`${FIREBASE_DB_URL}/wifi_radar/${tgWifiHash}/${encodeURIComponent(myDeviceId)}.json`, {
+          method: "DELETE",
+          keepalive: true
+        });
+      } catch {}
+    }
+  });
+}
+
 (async function boot() {
   bindEvents();
+  initListenTogetherSystem();
   await initData();
   startIntroSequence(false);
 })();

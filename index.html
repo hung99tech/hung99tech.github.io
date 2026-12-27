@@ -86,6 +86,7 @@
       <button id="navHomeBtn" class="nav-btn active" type="button">Trang chủ</button>
       <button id="navFavBtn" class="nav-btn" type="button">Yêu thích</button>
       <button id="navMusicBtn" class="nav-btn" type="button">🎵 Nhạc</button>
+      <button id="navTogetherBtn" class="nav-btn nav-together" type="button">🎧 Nghe chung <span id="navTogetherBadge" class="tab-badge hidden">0</span></button>
       <button id="navAdminBtn" class="nav-btn nav-admin hidden" type="button">🛡️ Quản trị</button>
 
       <div class="nav-auth">
@@ -216,6 +217,7 @@
               <select id="sfStatus">
                 <option value="Hoạt động">Hoạt động</option>
                 <option value="Cập nhật mới">Cập nhật mới</option>
+                <option value="Testing">Testing</option>
                 <option value="Demo">Demo</option>
                 <option value="Đang bảo trì">Đang bảo trì</option>
               </select>
@@ -334,27 +336,52 @@
           <div class="check-row">
             <label class="check"><input id="wnEnabled" type="checkbox" /> Bật thông báo khi mới vào trang</label>
             <label class="check"><input id="wnOnce" type="checkbox" /> Chỉ hiện 1 lần cho mỗi bản thông báo mới</label>
+            <label class="check"><input id="wnSound" type="checkbox" checked /> Phát âm thanh thông báo</label>
           </div>
 
           <div class="form-row-3">
             <label>Tiêu đề thông báo *
-              <input id="wnTitle" type="text" maxlength="100" placeholder="VD: Thông báo cập nhật mới!" />
+              <input id="wnTitle" type="text" maxlength="110" placeholder="VD: Cập nhật lớn PedatorE v2.2!" />
             </label>
-            <label>Kiểu hiển thị
+            <label>Loại thông báo chuẩn
               <select id="wnType">
-                <option value="info">📢 Thông báo chung</option>
-                <option value="update">🚀 Cập nhật mới</option>
-                <option value="warning">⚠️ Lưu ý / Bảo trì</option>
-                <option value="event">🎉 Sự kiện đặc biệt</option>
+                <option value="info">📢 Thông báo chính thức</option>
+                <option value="update">🚀 Cập nhật phiên bản mới</option>
+                <option value="warning">⚠️ Cảnh báo / Bảo trì khẩn</option>
+                <option value="event">🎉 Sự kiện &amp; Quà tặng</option>
               </select>
             </label>
-            <label>Chữ trên nút đóng
-              <input id="wnBtnText" type="text" maxlength="32" value="Đã hiểu" placeholder="Đã hiểu" />
+            <label>Hiệu ứng hiển thị
+              <select id="wnEffect">
+                <option value="auto">✨ Tự động theo loại</option>
+                <option value="confetti">🎉 Pháo hoa Confetti</option>
+                <option value="shockwave">⚡ Sóng Neon &amp; Quét sáng</option>
+                <option value="alert">🚨 Dải cảnh báo khẩn cấp</option>
+                <option value="glass">💎 Kính phát sáng tinh tế</option>
+              </select>
             </label>
           </div>
 
-          <label>Nội dung thông báo *
-            <textarea id="wnMessage" rows="4" maxlength="1500" placeholder="Nhập lời nhắn của Admin dành cho người truy cập khi mới vào trang..."></textarea>
+          <div class="form-row-3">
+            <label>Nhãn phụ trên đầu (tùy chọn)
+              <input id="wnTag" type="text" maxlength="36" placeholder="VD: THÔNG BÁO QUAN TRỌNG" />
+            </label>
+            <label>Chữ trên nút xác nhận
+              <input id="wnBtnText" type="text" maxlength="32" value="Đã hiểu" placeholder="Đã hiểu" />
+            </label>
+            <label>Nút liên kết thêm (tùy chọn)
+              <input id="wnLinkLabel" type="text" maxlength="32" placeholder="VD: Xem chi tiết" />
+            </label>
+          </div>
+
+          <label>Đường dẫn cho nút liên kết thêm (nếu có)
+            <input id="wnLinkUrl" type="url" maxlength="300" placeholder="https://..." />
+          </label>
+
+          <label>Nội dung thông báo * <span class="muted small">(hỗ trợ **in đậm**, gạch đầu dòng - hoặc •, và tự nhận link)</span>
+            <textarea id="wnMessage" rows="5" maxlength="1800" placeholder="- Thêm tính năng **Nghe nhạc chung + Voice Chat**
+- Thêm trạng thái **Testing** màu vàng
+- Chúc bạn trải nghiệm vui vẻ!"></textarea>
           </label>
 
           <div id="wnStatusText" class="muted small">Chưa có thông báo nào được lưu trên Database.</div>
@@ -384,7 +411,7 @@
               <h3>⚡ Buộc Ctrl + F5 cho các thiết bị ở bản cập nhật cũ</h3>
               <p class="muted small">Ép trình duyệt xóa cache và tải lại toàn bộ trang web (tương đương Ctrl + F5) đối với các thiết bị đang mở bản cũ.</p>
             </div>
-            <span id="frCurrentVerBadge" class="chip-badge">Bản hiện tại: v2.1.0</span>
+            <span id="frCurrentVerBadge" class="chip-badge">Bản hiện tại: v2.2.0</span>
           </div>
 
           <div id="frInfoBox" class="info-callout">
@@ -393,7 +420,7 @@
 
           <div class="form-row-2">
             <label>Phiên bản mục tiêu (để mặc định hoặc nhập bản mới vừa đẩy lên)
-              <input id="frTargetVersion" type="text" placeholder="VD: 2.1.0" />
+              <input id="frTargetVersion" type="text" placeholder="VD: 2.2.0" />
             </label>
             <label>Lời nhắn hiển thị trước khi tải lại
               <input id="frReason" type="text" maxlength="160" value="Quản trị viên vừa phát hành bản cập nhật mới. Trang sẽ tự động làm mới (Ctrl+F5)!" />
@@ -586,6 +613,7 @@
           <span id="mwModeBadge" class="mw-badge">Ad-free ưu tiên</span>
         </div>
         <div class="mw-head-btns">
+          <button id="mwTogetherBtn" class="icon-btn sm mw-together-btn" type="button" title="Nghe nhạc chung &amp; Voice Chat">🎧</button>
           <button id="mwVideoToggleBtn" class="icon-btn sm" type="button" title="Ẩn/hiện khung video">📺</button>
           <button id="mwMinimizeBtn" class="icon-btn sm" type="button" title="Thu gọn">▼</button>
           <button id="mwCloseBtn" class="icon-btn sm" type="button" title="Ẩn player">×</button>
@@ -710,21 +738,53 @@
     </div>
   </div>
 
-  <!-- ========== MODAL THÔNG BÁO CỦA ADMIN KHI MỚI VÀO TRANG ========== -->
-  <div id="welcomeNoticeModal" class="overlay-modal hidden" role="dialog" aria-modal="true" aria-labelledby="wnModalTitle">
-    <div id="wnModalCard" class="glass-dialog welcome-dialog wn-type-info">
-      <button id="wnModalCloseX" class="icon-btn modal-x" type="button" aria-label="Đóng thông báo">×</button>
-      <div class="wn-head">
-        <div id="wnModalIcon" class="wn-icon" aria-hidden="true">📢</div>
-        <div>
-          <span id="wnModalBadge" class="chip-badge">Thông báo từ Admin</span>
+  <!-- ========== MODAL THÔNG BÁO CHÍNH THỨC CỦA ADMIN (CÓ HIỆU ỨNG) ========== -->
+  <div id="welcomeNoticeModal" class="overlay-modal wn-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="wnModalTitle">
+    <canvas id="wnFxCanvas" class="wn-fx-canvas" aria-hidden="true"></canvas>
+    <div id="wnModalCard" class="welcome-dialog wn-type-info wn-fx-shockwave">
+      <div class="wn-top-strip" aria-hidden="true"></div>
+      <div class="wn-scan-beam" aria-hidden="true"></div>
+
+      <div class="wn-official-bar">
+        <div class="wn-official-left">
+          <img class="brand-img wn-brand-logo" src="logo.jpg" alt="PedatorE" />
+          <div class="wn-official-meta">
+            <div class="wn-official-org">
+              <span class="wn-live-dot"></span>
+              <strong>PEDATORE • HỆ THỐNG THÔNG BÁO</strong>
+            </div>
+            <span class="wn-verified-tag">✓ XÁC THỰC BỞI QUẢN TRỊ VIÊN</span>
+          </div>
+        </div>
+        <button id="wnModalCloseX" class="icon-btn sm" type="button" aria-label="Đóng thông báo">×</button>
+      </div>
+
+      <div class="wn-hero">
+        <div class="wn-emblem-wrap" aria-hidden="true">
+          <div class="wn-emblem-ring"></div>
+          <div class="wn-emblem-ring ring-2"></div>
+          <div id="wnModalIcon" class="wn-icon">📢</div>
+        </div>
+        <div class="wn-hero-text">
+          <span id="wnModalBadge" class="wn-severity-pill">THÔNG BÁO CHÍNH THỨC</span>
           <h2 id="wnModalTitle">Thông báo từ Quản trị viên</h2>
         </div>
       </div>
-      <div id="wnModalMessage" class="wn-message"></div>
+
+      <div class="wn-body-frame">
+        <div class="wn-body-label">NỘI DUNG THÔNG BÁO</div>
+        <div id="wnModalMessage" class="wn-message"></div>
+      </div>
+
       <div class="wn-foot">
-        <span id="wnModalTime" class="muted small"></span>
-        <button id="wnModalConfirmBtn" class="btn btn-primary" type="button">Đã hiểu</button>
+        <div class="wn-sign-block">
+          <span class="wn-sign-author">🛡️ Ban Quản Trị PedatorE</span>
+          <span id="wnModalTime" class="muted small"></span>
+        </div>
+        <div class="wn-foot-actions">
+          <a id="wnModalLinkBtn" class="btn btn-ghost btn-sm hidden" href="#" target="_blank" rel="noopener noreferrer">Xem chi tiết ↗</a>
+          <button id="wnModalConfirmBtn" class="btn btn-primary wn-confirm-btn" type="button">Đã hiểu</button>
+        </div>
       </div>
     </div>
   </div>
@@ -836,6 +896,233 @@
       <p id="frOverlayReason" class="muted">Quản trị viên vừa phát hành bản cập nhật mới. Trang sẽ tự động tải lại để xóa cache cũ.</p>
       <div class="fr-countdown">Tự động tải lại sau <strong id="frCountdownNum">3</strong> giây...</div>
       <button id="frReloadNowBtn" class="btn btn-primary full" type="button">⚡ Tải lại ngay (Ctrl + F5)</button>
+    </div>
+  </div>
+
+  <!-- ========== FLOATING MINI PILL KHI ĐANG Ở PHÒNG NGHE NHẠC CHUNG ========== -->
+  <div id="togetherMiniPill" class="together-mini-pill hidden" role="region" aria-label="Phòng nghe nhạc chung đang hoạt động">
+    <button id="tgPillOpenBtn" class="tg-pill-main" type="button" title="Mở phòng nghe nhạc chung">
+      <span class="presence-dot online"></span>
+      <span class="tg-pill-label">🎧 Phòng <strong id="tgPillCode">000000</strong></span>
+      <span class="tg-pill-sep">•</span>
+      <span id="tgPillMembers">1</span> người
+      <span id="tgPillUnread" class="tab-badge unread hidden">0</span>
+    </button>
+    <button id="tgPillMicBtn" class="icon-btn sm hidden" type="button" title="Bật/Tắt Micro Voice">🎤</button>
+  </div>
+
+  <!-- ========== MODAL NGHE NHẠC CHUNG, GHÉP ĐÔI WI-FI/6 SỐ, VOICE CHAT & CHAT PHÒNG ========== -->
+  <div id="togetherModal" class="overlay-modal hidden" role="dialog" aria-modal="true" aria-labelledby="tgModalTitle">
+    <div class="glass-dialog together-dialog">
+      <div class="tg-top-head">
+        <div class="tg-title-wrap">
+          <span class="tg-head-icon">🎧</span>
+          <div>
+            <h2 id="tgModalTitle">Nghe Nhạc Chung &amp; Phòng Voice</h2>
+            <p class="muted small">Ghép đôi bằng mã 6 chữ số hoặc cùng mạng Wi-Fi • Đồng bộ nhạc, Voice Chat &amp; Nhắn tin</p>
+          </div>
+        </div>
+        <button id="tgCloseBtn" class="icon-btn sm" type="button" aria-label="Đóng">×</button>
+      </div>
+
+      <!-- LOBBY: CHƯA VÀO PHÒNG -->
+      <div id="tgLobbyView" class="tg-lobby-grid">
+        <!-- Cột 1: Mã 6 chữ số -->
+        <div class="tg-panel">
+          <div class="tg-panel-head">
+            <span class="chip-badge">CÁCH 1 • MÃ 6 CHỮ SỐ</span>
+            <h3>🔑 Tạo phòng hoặc Nhập mã</h3>
+            <p class="muted small">Tạo phòng riêng 6 số để mời bạn bè bất kỳ đâu hoặc nhập mã 6 số để ghép đôi ngay.</p>
+          </div>
+
+          <button id="tgCreateRoomBtn" class="btn btn-primary full tg-create-btn" type="button">
+            ✨ Tạo phòng nghe chung mới (Sinh mã 6 số)
+          </button>
+
+          <div class="tg-divider"><span>HOẶC NHẬP MÃ 6 SỐ CỦA BẠN BÈ</span></div>
+
+          <div id="tgOtpGroup" class="otp-group" aria-label="Nhập mã phòng 6 chữ số">
+            <input class="otp-digit" type="text" inputmode="numeric" maxlength="1" autocomplete="one-time-code" aria-label="Số 1" />
+            <input class="otp-digit" type="text" inputmode="numeric" maxlength="1" aria-label="Số 2" />
+            <input class="otp-digit" type="text" inputmode="numeric" maxlength="1" aria-label="Số 3" />
+            <input class="otp-digit" type="text" inputmode="numeric" maxlength="1" aria-label="Số 4" />
+            <input class="otp-digit" type="text" inputmode="numeric" maxlength="1" aria-label="Số 5" />
+            <input class="otp-digit" type="text" inputmode="numeric" maxlength="1" aria-label="Số 6" />
+          </div>
+
+          <button id="tgJoinRoomBtn" class="btn btn-ghost full" type="button">🚀 Ghép đôi vào phòng</button>
+          <p id="tgLobbyError" class="form-error hidden"></p>
+        </div>
+
+        <!-- Cột 2: Cùng mạng Wi-Fi -->
+        <div class="tg-panel tg-wifi-panel">
+          <div class="tg-panel-head-row">
+            <div>
+              <span class="chip-badge">CÁCH 2 • CÙNG MẠNG WI-FI</span>
+              <h3>📡 Radar thiết bị cùng Wi-Fi</h3>
+            </div>
+            <button id="tgScanWifiBtn" class="btn btn-xs btn-ghost" type="button">↻ Quét lại</button>
+          </div>
+
+          <div class="wifi-radar-box">
+            <div class="radar-scope" aria-hidden="true">
+              <div class="radar-ring r1"></div>
+              <div class="radar-ring r2"></div>
+              <div class="radar-ring r3"></div>
+              <div class="radar-sweep"></div>
+              <div class="radar-center-dot"></div>
+              <div id="tgRadarBlips" class="radar-blips"></div>
+            </div>
+            <div class="radar-meta">
+              <div id="tgWifiStatusText" class="radar-status">Đang dò mạng Wi-Fi của bạn...</div>
+              <div id="tgWifiHashBadge" class="muted small">Mã nhận diện mạng được mã hóa an toàn (không lưu IP thô).</div>
+            </div>
+          </div>
+
+          <div id="tgWifiList" class="wifi-device-list">
+            <div class="muted small center" style="padding: 18px 8px;">Đang tìm các thiết bị đang mở web trong cùng mạng Wi-Fi...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PHÒNG ĐANG HOẠT ĐỘNG -->
+      <div id="tgRoomView" class="tg-room-view hidden">
+        <div class="tg-room-bar">
+          <div class="tg-room-id-group">
+            <span class="muted small">MÃ PHÒNG:</span>
+            <button id="tgCopyCodeBtn" class="tg-code-chip" type="button" title="Bấm để sao chép mã 6 số">
+              <strong id="tgRoomCodeText">000000</strong>
+              <span>📋</span>
+            </button>
+            <span id="tgRoleBadge" class="role-badge admin">CHỦ PHÒNG</span>
+            <span id="tgSyncStatus" class="ver-badge latest">● Đồng bộ trực tiếp</span>
+          </div>
+          <div class="tg-room-bar-actions">
+            <label id="tgGuestCtrlWrap" class="check small-check hidden">
+              <input id="tgAllowGuestCtrl" type="checkbox" checked />
+              <span>Cho khách đổi bài</span>
+            </label>
+            <button id="tgLeaveRoomBtn" class="btn btn-xs btn-danger" type="button">🚪 Rời phòng</button>
+          </div>
+        </div>
+
+        <!-- Thanh điều khiển bài hát đồng bộ -->
+        <div class="tg-player-strip">
+          <img id="tgTrackThumb" class="tg-track-thumb" src="logo.jpg" alt="" />
+          <div class="tg-track-info">
+            <div id="tgTrackTitle" class="tg-track-title">Chưa có bài hát nào trong phòng</div>
+            <div id="tgTrackMeta" class="muted small">Bấm "Chọn bài hát" để phát cùng nhau ngay!</div>
+            <div class="tg-seek-row">
+              <span id="tgCurTime">0:00</span>
+              <input id="tgSeekBar" type="range" min="0" max="100" value="0" />
+              <span id="tgDurTime">0:00</span>
+            </div>
+          </div>
+          <div class="tg-track-controls">
+            <button id="tgPrevBtn" class="icon-btn sm" type="button" title="Bài trước">⏮</button>
+            <button id="tgPlayPauseBtn" class="icon-btn play-main" type="button" title="Phát / Tạm dừng đồng bộ">▶</button>
+            <button id="tgNextBtn" class="icon-btn sm" type="button" title="Bài kế">⏭</button>
+            <button id="tgForceSyncBtn" class="btn btn-xs btn-ghost" type="button" title="Đồng bộ lại đúng giây">↻ Đồng bộ</button>
+            <button id="tgOpenPickerBtn" class="btn btn-xs btn-primary" type="button">🎵 Chọn bài</button>
+          </div>
+        </div>
+
+        <!-- Chia 2 cột: Phòng Voice Chat + Chat Tin Nhắn -->
+        <div class="tg-room-body">
+          <!-- Voice Chat & Thành viên -->
+          <div class="tg-voice-col">
+            <div class="tg-sub-head">
+              <h4>🎙️ Phòng Voice &amp; Thành viên (<span id="tgMemberCount">1</span>)</h4>
+              <span id="tgVoiceStateBadge" class="muted small">Chưa vào Voice</span>
+            </div>
+
+            <div id="tgMembersGrid" class="tg-members-grid"></div>
+
+            <div class="tg-voice-controls">
+              <button id="tgVoiceJoinBtn" class="btn btn-sm btn-primary full" type="button">🎙️ Tham gia Voice Chat</button>
+              <div id="tgVoiceActiveBar" class="tg-voice-active-bar hidden">
+                <button id="tgMicToggleBtn" class="btn btn-xs btn-ghost" type="button">🎤 Mic: Bật</button>
+                <button id="tgDeafenBtn" class="btn btn-xs btn-ghost" type="button">🔊 Loa: Bật</button>
+                <label class="tg-vol-wrap" title="Âm lượng Voice">
+                  <span>🔈</span>
+                  <input id="tgVoiceVolume" type="range" min="0" max="1" step="0.05" value="0.9" />
+                </label>
+                <button id="tgVoiceLeaveBtn" class="btn btn-xs btn-danger" type="button">📞 Thoát Voice</button>
+              </div>
+            </div>
+
+            <div class="tg-invite-inline">
+              <span class="muted small">📡 Cùng Wi-Fi đang online:</span>
+              <div id="tgRoomWifiQuick" class="tg-room-wifi-quick"></div>
+            </div>
+          </div>
+
+          <!-- Chat tin nhắn phòng -->
+          <div class="tg-chat-col">
+            <div class="tg-sub-head">
+              <h4>💬 Chat phòng nghe chung</h4>
+              <div class="tg-quick-reacts">
+                <button class="react-chip" data-react="🔥" type="button">🔥</button>
+                <button class="react-chip" data-react="🎵" type="button">🎵</button>
+                <button class="react-chip" data-react="❤️" type="button">❤️</button>
+                <button class="react-chip" data-react="😂" type="button">😂</button>
+                <button class="react-chip" data-react="👏" type="button">👏</button>
+              </div>
+            </div>
+            <div id="tgChatMessages" class="chat-messages tg-chat-messages">
+              <div class="muted small center" style="padding: 20px 0;">Chào mừng đến phòng nghe nhạc chung! Hãy gửi lời chào nhé.</div>
+            </div>
+            <form id="tgChatForm" class="chat-input-bar">
+              <input id="tgChatInput" type="text" maxlength="500" autocomplete="off" placeholder="Nhắn tin với mọi người trong phòng..." />
+              <button class="btn btn-sm btn-primary" type="submit">Gửi</button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <div id="tgVoiceAudioPool" class="hidden" aria-hidden="true"></div>
+    </div>
+  </div>
+
+  <!-- ========== HIỆU ỨNG GHÉP ĐÔI VÀO PHÒNG NGHE NHẠC CHUNG ========== -->
+  <div id="pairingFxOverlay" class="pairing-fx-overlay hidden" aria-hidden="true">
+    <div class="pairing-stage">
+      <div class="pairing-rings">
+        <div class="p-ring pr-1"></div>
+        <div class="p-ring pr-2"></div>
+        <div class="p-ring pr-3"></div>
+      </div>
+      <div class="pairing-orbs">
+        <div class="p-orb orb-left">
+          <span>🎧</span>
+          <small id="pfLeftLabel">Bạn</small>
+        </div>
+        <div class="p-beam"></div>
+        <div class="p-orb orb-right">
+          <span>🎵</span>
+          <small id="pfRightLabel">Phòng</small>
+        </div>
+      </div>
+      <div class="pairing-shockwave"></div>
+      <div class="pairing-caption">
+        <span id="pfModePill" class="chip-badge">ĐANG GHÉP ĐÔI</span>
+        <h2 id="pfTitle">Đang kết nối vào phòng nghe chung...</h2>
+        <p id="pfSub" class="muted">Đồng bộ âm thanh &amp; kênh Voice Chat</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== POPUP LỜI MỜI GHÉP ĐÔI CÙNG WI-FI ========== -->
+  <div id="wifiInviteModal" class="overlay-modal hidden" role="dialog" aria-modal="true" aria-labelledby="wifiInvTitle">
+    <div class="glass-dialog wifi-invite-dialog">
+      <div class="wifi-inv-pulse" aria-hidden="true">📡</div>
+      <span class="chip-badge">CÙNG MẠNG WI-FI • LỜI MỜI GHÉP ĐÔI</span>
+      <h3 id="wifiInvTitle">Có người mời bạn nghe nhạc chung!</h3>
+      <p id="wifiInvDesc" class="muted" style="margin: 8px 0 16px;"></p>
+      <div class="form-actions" style="justify-content: center;">
+        <button id="wifiInvDeclineBtn" class="btn btn-ghost btn-sm" type="button">✕ Từ chối</button>
+        <button id="wifiInvAcceptBtn" class="btn btn-primary btn-sm" type="button">🎧 Chấp nhận ghép đôi</button>
+      </div>
     </div>
   </div>
 
