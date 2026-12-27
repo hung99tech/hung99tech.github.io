@@ -575,7 +575,7 @@ async function startMemberBanWatcher() {
 
   try {
     const uid = encodeURIComponent(fbAuth.localId);
-    fbMemberES = new EventSource(`${FB_DB}/users/${uid}.json?auth=${encodeURIComponent(token)}`);
+    fbMemberES = createFbStream(`${FB_DB}/users/${uid}.json?auth=${encodeURIComponent(token)}`);
 
     const handleMemberProfileUpdate = (rawEventData) => {
       if (banSequenceActive || !session || isRootAdminAuth(fbAuth)) return;
@@ -796,6 +796,14 @@ function translateFbAuthError(code, context = "login") {
     default:
       return code ? `Lỗi Database Auth: ${code}` : "Không xác thực được với Database.";
   }
+}
+
+// Trình duyệt chỉ cho ~6 kết nối HTTP/1.1 cùng lúc tới một máy chủ. Mỗi stream giữ 1 kết nối,
+// mở quá nhiều sẽ làm các request khác bị treo (timeout). Chỉ stream chat và phòng nghe chung,
+// phần còn lại dùng polling.
+function createFbStream(url) {
+  if (/\/(device_chats|listen_rooms)[\/.]/.test(url)) return new window.EventSource(url);
+  return { addEventListener() {}, close() {}, onerror: null };
 }
 
 async function fbFetchWithTimeout(url, options = {}, ms = 9000) {
@@ -1417,8 +1425,9 @@ async function startUsersRealtime() {
   const token = await getValidFbToken(false);
   if (!token) return;
   stopUsersRealtime();
+  startUsersPolling();
   try {
-    fbUsersES = new EventSource(`${FB_DB}/users.json?auth=${encodeURIComponent(token)}`);
+    fbUsersES = createFbStream(`${FB_DB}/users.json?auth=${encodeURIComponent(token)}`);
     fbUsersES.addEventListener("put", (e) => {
       stopUsersPolling();
       try { applyUsersSseEvent("put", JSON.parse(e.data)); } catch {}
@@ -1440,6 +1449,7 @@ async function startUsersRealtime() {
 }
 
 function startFirebaseRealtime() {
+  startFallbackPolling();
   if (typeof window.EventSource !== "function") {
     startFallbackPolling();
     return;
@@ -1447,7 +1457,7 @@ function startFirebaseRealtime() {
 
   if (!fbScriptsES) {
     try {
-      fbScriptsES = new EventSource(`${FB_DB}/scripts.json`);
+      fbScriptsES = createFbStream(`${FB_DB}/scripts.json`);
       fbScriptsES.addEventListener("put", (e) => {
         stopFallbackPolling();
         try { applyScriptsSseEvent("put", JSON.parse(e.data)); } catch {}
@@ -1466,7 +1476,7 @@ function startFirebaseRealtime() {
 
   if (!fbCommentsES) {
     try {
-      fbCommentsES = new EventSource(`${FB_DB}/comments.json`);
+      fbCommentsES = createFbStream(`${FB_DB}/comments.json`);
       fbCommentsES.addEventListener("put", (e) => {
         try { applyCommentsSseEvent("put", JSON.parse(e.data)); } catch {}
       });
@@ -4630,7 +4640,7 @@ function applySystemSseEvent(type, payload) {
 function startSystemRealtime() {
   if (typeof window.EventSource !== "function" || systemES) return;
   try {
-    systemES = new EventSource(`${FB_DB}/system.json`);
+    systemES = createFbStream(`${FB_DB}/system.json`);
     systemES.addEventListener("put", (e) => {
       try { applySystemSseEvent("put", JSON.parse(e.data)); } catch {}
     });
@@ -5147,7 +5157,7 @@ function startClientCommandsWatcher() {
     clientCommandsES = null;
   }
   try {
-    clientCommandsES = new EventSource(`${FB_DB}/device_commands/${encodeURIComponent(myDeviceId)}.json`);
+    clientCommandsES = createFbStream(`${FB_DB}/device_commands/${encodeURIComponent(myDeviceId)}.json`);
     const onCmdEvt = () => { fetchClientCommandsOnce(); };
     clientCommandsES.addEventListener("put", (e) => {
       try {
@@ -5281,7 +5291,7 @@ function startClientChatWatcher() {
     clientChatES = null;
   }
   try {
-    clientChatES = new EventSource(`${FB_DB}/device_chats/${encodeURIComponent(myDeviceId)}.json`);
+    clientChatES = createFbStream(`${FB_DB}/device_chats/${encodeURIComponent(myDeviceId)}.json`);
     const onEvt = () => { if (!isAdmin()) fetchClientChatOnce(); };
     clientChatES.addEventListener("put", onEvt);
     clientChatES.addEventListener("patch", onEvt);
@@ -5629,7 +5639,7 @@ async function startAdminLiveFeatures() {
   if (!token || !isAdmin()) return;
 
   try {
-    presenceES = new EventSource(`${FB_DB}/presence.json?auth=${encodeURIComponent(token)}`);
+    presenceES = createFbStream(`${FB_DB}/presence.json?auth=${encodeURIComponent(token)}`);
     const onPresenceEvt = () => { fetchRemotePresence(false); };
     presenceES.addEventListener("put", (e) => {
       try {
@@ -5651,7 +5661,7 @@ async function startAdminLiveFeatures() {
   } catch {}
 
   try {
-    adminChatsES = new EventSource(`${FB_DB}/device_chats.json?auth=${encodeURIComponent(token)}`);
+    adminChatsES = createFbStream(`${FB_DB}/device_chats.json?auth=${encodeURIComponent(token)}`);
     const onChatEvt = () => { fetchAdminChats(); };
     adminChatsES.addEventListener("put", onChatEvt);
     adminChatsES.addEventListener("patch", onChatEvt);
@@ -5662,7 +5672,7 @@ async function startAdminLiveFeatures() {
   } catch {}
 
   try {
-    adminCommandsES = new EventSource(`${FB_DB}/device_commands.json?auth=${encodeURIComponent(token)}`);
+    adminCommandsES = createFbStream(`${FB_DB}/device_commands.json?auth=${encodeURIComponent(token)}`);
     const onCmdEvt = () => { fetchAdminCommands(); };
     adminCommandsES.addEventListener("put", onCmdEvt);
     adminCommandsES.addEventListener("patch", onCmdEvt);
@@ -5813,11 +5823,14 @@ function renderAdminChatMessages(deviceId) {
     const isAdminMsg = m.sender === "admin";
     return `
       <div class="chat-bubble-row ${isAdminMsg ? "from-me" : "from-other"}">
-        <div class="chat-bubble-meta">${isAdminMsg ? "Bạn (Admin)" : esc(m.senderName)} • ${esc(fmtClockTime(m.createdAtMs))}</div>
+        <div class="chat-bubble-meta">${isAdminMsg ? "Bạn (Admin)" : esc(m.senderName)} • ${esc(fmtClockTime(m.createdAtMs))} <button type="button" class="btn btn-xs btn-ghost" data-del-msg="${esc(m.id)}" title="Xóa tin nhắn này">🗑 Xóa</button></div>
         <div class="chat-bubble">${esc(m.text)}</div>
       </div>
     `;
   }).join("");
+  box.querySelectorAll("button[data-del-msg]").forEach((btn) => {
+    btn.addEventListener("click", () => deleteAdminChatMessage(deviceId, btn.dataset.delMsg));
+  });
   box.scrollTop = box.scrollHeight;
 }
 
@@ -5867,6 +5880,37 @@ async function sendAdminChatMessage(text) {
   adminChatReadMap[devId] = displayMs;
   writeLS(STORAGE.ADMIN_CHAT_READ, adminChatReadMap);
   renderAdminChatMessages(devId);
+}
+
+async function deleteAdminChatMessage(deviceId, msgId) {
+  if (!isAdmin() || !deviceId || !msgId) return;
+  if (!confirm("Xóa tin nhắn này?")) return;
+  try {
+    await fbDbRequest(`device_chats/${encodeURIComponent(deviceId)}/${encodeURIComponent(msgId)}`, { method: "DELETE" }, true);
+    if (adminChatsMap[deviceId]) delete adminChatsMap[deviceId][msgId];
+    renderAdminChatMessages(deviceId);
+    renderAdminOnlineTable();
+    toast("Đã xóa tin nhắn.");
+  } catch (err) {
+    if (err.status === 401 || err.message === "AUTH_REQUIRED") handleFbSessionExpired();
+    else toast(formatFbWriteError(err));
+  }
+}
+
+async function deleteAllAdminChats() {
+  if (!isAdmin()) return;
+  if (!confirm("Xóa TOÀN BỘ tin nhắn của mọi thiết bị? Không thể khôi phục.")) return;
+  try {
+    await fbDbRequest("device_chats", { method: "DELETE" }, true);
+    adminChatsMap = {};
+    if (activeAdminChatDeviceId) renderAdminChatMessages(activeAdminChatDeviceId);
+    renderAdminOnlineTable();
+    updateOnlineBadges();
+    toast("Đã xóa toàn bộ tin nhắn.");
+  } catch (err) {
+    if (err.status === 401 || err.message === "AUTH_REQUIRED") handleFbSessionExpired();
+    else toast(formatFbWriteError(err));
+  }
 }
 
 async function clearAdminChatHistory() {
@@ -6050,6 +6094,7 @@ function bindNewFeatureEvents() {
     fetchAdminChats();
   });
   $("cleanOfflineBtn")?.addEventListener("click", cleanOfflineDevices);
+  $("deleteAllChatsBtn")?.addEventListener("click", deleteAllAdminChats);
   $("quickForceReloadBtn")?.addEventListener("click", triggerGlobalForceReload);
 
   // Kick Modal
@@ -7274,7 +7319,7 @@ function startTogetherRoomListeners() {
 
   if (typeof EventSource !== "undefined" && typeof FB_DB === "string" && FB_DB) {
     try {
-      const es = new EventSource(`${FB_DB}/listen_rooms/${tgKeyOf(tgRoomCode)}.json`);
+      const es = createFbStream(`${FB_DB}/listen_rooms/${tgKeyOf(tgRoomCode)}.json`);
       const onEv = () => {
         if (tgRoomCode) fetchAndApplyRoomSnapshot(false);
       };
@@ -7881,7 +7926,7 @@ function startVoiceSignalListeners() {
   // EventSource thời gian thực cho tín hiệu WebRTC (<150ms)
   if (typeof EventSource !== "undefined" && typeof FB_DB === "string" && FB_DB) {
     try {
-      const es = new EventSource(`${FB_DB}/listen_rooms/${tgKeyOf(tgRoomCode)}/voice_signals/${encodeURIComponent(myDeviceId)}.json`);
+      const es = createFbStream(`${FB_DB}/listen_rooms/${tgKeyOf(tgRoomCode)}/voice_signals/${encodeURIComponent(myDeviceId)}.json`);
       const trigger = () => {
         if (tgInVoice && tgRoomCode) pollVoiceSignals();
       };
