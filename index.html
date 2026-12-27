@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=2.4.0" />
+  <link rel="stylesheet" href="style.css?v=2.6.0" />
 </head>
 <body>
   <!-- Nền ánh sáng động -->
@@ -90,7 +90,7 @@
       <button id="navFavBtn" class="nav-btn" type="button">Yêu thích</button>
       <button id="navMusicBtn" class="nav-btn" type="button">🎵 Nhạc</button>
       <button id="navTogetherBtn" class="nav-btn nav-together" type="button">🎧 Nghe chung <span id="navTogetherBadge" class="tab-badge hidden">0</span></button>
-      <button id="navFxBtn" class="nav-btn nav-fx" type="button" title="Tùy chỉnh hiệu ứng trang chủ & chủ đề mùa lễ hội"><span id="navFxIcon">✨</span><span class="nav-fx-text"> Hiệu ứng</span></button>
+      <button id="navFxBtn" class="nav-btn nav-fx hidden" type="button" title="Tùy chỉnh hiệu ứng trang chủ & chủ đề mùa lễ hội"><span id="navFxIcon">✨</span><span class="nav-fx-text"> Hiệu ứng</span></button>
       <button id="navAdminBtn" class="nav-btn nav-admin hidden" type="button">🛡️ Quản trị</button>
 
       <div class="nav-auth">
@@ -128,7 +128,7 @@
             <circle cx="11" cy="11" r="7"></circle>
             <path d="M20 20l-3.5-3.5"></path>
           </svg>
-          <input id="scriptSearchInput" type="search" placeholder="Tìm tên script, game, tag, tác giả... (nhấn /)" autocomplete="off" />
+          <input id="scriptSearchInput" type="search" placeholder="Tìm script, game, tác giả..." autocomplete="off" />
         </div>
 
         <div class="stats-strip">
@@ -507,21 +507,6 @@
             <label class="check"><input id="setCollabEnabled" type="checkbox" /> Bật intro collab YouTube</label>
             <label class="check"><input id="setAutoFill" type="checkbox" /> Mặc định tự động nối playlist</label>
           </div>
-          <label>Hiệu ứng mùa / lễ hội mặc định trang chủ
-            <select id="setDefaultSeason">
-              <option value="auto">🗓️ Tự động theo tháng hiện tại</option>
-              <option value="none">🚫 Tắt hiệu ứng mặc định</option>
-              <option value="noel">🎄 Noel / Giáng Sinh (Tuyết rơi)</option>
-              <option value="tet">🧧 Tết Nguyên Đán (Hoa mai, đào, pháo hoa)</option>
-              <option value="midautumn">🏮 Tết Trung Thu (Đèn lồng, trăng rằm)</option>
-              <option value="spring">🌸 Mùa Xuân (Hoa anh đào)</option>
-              <option value="summer">☀️ Mùa Hè / Hạ (Nắng vàng, bong bóng)</option>
-              <option value="autumn">🍂 Mùa Thu (Lá phong rơi)</option>
-              <option value="winter">❄️ Mùa Đông (Tuyết &amp; băng giá)</option>
-              <option value="halloween">🎃 Halloween (Dơi &amp; ma trơi)</option>
-              <option value="meteor">🌠 Mưa Sao Băng (Neon gaming)</option>
-            </select>
-          </label>
           <div class="form-actions">
             <button id="saveSettingsBtn" class="btn btn-primary" type="button">Lưu cài đặt</button>
           </div>
@@ -1065,6 +1050,7 @@
               <strong id="tgRoomCodeText">000000</strong>
               <span>📋</span>
             </button>
+            <span id="tgRoomPinText" class="tg-policy-pill">PIN ----</span>
             <span id="tgRoleBadge" class="role-badge admin">CHỦ PHÒNG</span>
             <span id="tgRoomPolicyBadge" class="tg-policy-pill">🌐 Mọi thiết bị</span>
             <span id="tgSyncStatus" class="ver-badge latest">● Đồng bộ trực tiếp</span>
@@ -1256,6 +1242,20 @@
     </div>
   </div>
 
+  <!-- ========== MÃ PIN PHÒNG NGHE CHUNG ========== -->
+  <div id="roomPinModal" class="overlay-modal hidden" role="dialog" aria-modal="true" aria-labelledby="roomPinTitle">
+    <form id="roomPinForm" class="glass-dialog room-pin-dialog" autocomplete="off">
+      <h3 id="roomPinTitle">Mã PIN phòng</h3>
+      <p id="roomPinDesc" class="muted small"></p>
+      <input id="roomPinInput" type="text" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="Mã PIN 4 số" />
+      <p id="roomPinError" class="room-pin-error hidden" role="alert"></p>
+      <div class="room-pin-actions">
+        <button id="roomPinCancel" class="btn btn-ghost btn-sm" type="button">Hủy</button>
+        <button id="roomPinOk" class="btn btn-primary btn-sm" type="submit">Vào phòng</button>
+      </div>
+    </form>
+  </div>
+
   <!-- ========== MODAL TÙY CHỈNH HIỆU ỨNG TRANG CHỦ & CHỦ ĐỀ MÙA LỄ HỘI ========== -->
   <div id="fxPanelModal" class="overlay-modal hidden" role="dialog" aria-modal="true" aria-labelledby="fxPanelTitle">
     <div class="glass-dialog fx-panel-dialog">
@@ -1263,7 +1263,7 @@
         <div>
           <span class="chip-badge">TÙY CHỈNH GIAO DIỆN</span>
           <h2 id="fxPanelTitle">✨ Hiệu ứng Trang chủ &amp; Mùa lễ hội</h2>
-          <p class="muted small">Tự do bật/tắt tuyết rơi, hoa đào Tết, đèn lồng Trung Thu, lá thu, nắng hè và hiệu ứng khung Hot/Trending.</p>
+          <p class="muted small">Chỉ Admin chỉnh được. Thay đổi áp dụng cho mọi người đang xem trang.</p>
         </div>
         <button id="fxCloseBtn" class="icon-btn sm" type="button" aria-label="Đóng">×</button>
       </div>
@@ -1306,7 +1306,6 @@
 
       <div class="fx-section-label">Trang trí &amp; hiệu ứng phủ lên ô Script</div>
       <div id="fxCardSkinGrid" class="fx-skin-grid">
-        <button class="fx-skin-chip" data-skin="season" type="button">✨ Theo mùa</button>
         <button class="fx-skin-chip" data-skin="none" type="button">🚫 Tắt phủ</button>
         <button class="fx-skin-chip" data-skin="snowcap" type="button">⛄ Tuyết đọng</button>
         <button class="fx-skin-chip" data-skin="frozen" type="button">🧊 Đóng băng</button>
@@ -1318,7 +1317,7 @@
       </div>
 
       <div class="fx-toggles-list">
-        <label class="check"><input id="fxThemeTintToggle" type="checkbox" checked /> Đổi tông màu nền ánh sáng theo mùa</label>
+        <label class="check"><input id="fxThemeTintToggle" type="checkbox" checked /> Đổi màu toàn trang theo chủ đề (trừ ô Script)</label>
         <label class="check"><input id="fxDecorToggle" type="checkbox" checked /> Hiện trang trí góc (dây đèn Noel, trăng rằm, đèn lồng Tết...)</label>
         <label class="check"><input id="fxCardFxToggle" type="checkbox" checked /> Hiệu ứng khung script (🔥 HOT, 📈 TRENDING, 👑 TOP...)</label>
       </div>
@@ -1333,6 +1332,6 @@
   <!-- Toast notifications -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="app.js?v=2.4.0"></script>
+  <script src="app.js?v=2.6.0"></script>
 </body>
 </html>

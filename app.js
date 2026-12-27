@@ -26,7 +26,8 @@ const STORAGE = {
   WELCOME_SEEN: "pedatore_welcome_seen_v1",
   ADMIN_CHAT_READ: "pedatore_admin_chat_read_v1",
   CLIENT_CHAT_SEEN: "pedatore_client_chat_seen_v1",
-  FX_PREFS: "pedatore_fx_prefs_v1"
+  FX_PREFS: "pedatore_fx_prefs_v1",
+  THEME: "pedatore_theme_v1"
 };
 
 const DEFAULT_PIPED = [
@@ -1138,6 +1139,12 @@ async function pushAllScriptsToFirebase(silent = false) {
   if (!silent) toast(`Đã đồng bộ toàn bộ ${scripts.length} script lên Database!`);
 }
 
+// Cộng 1 lượt xem / copy trên Database (khách cũng được tính, xem Rules)
+function bumpScriptCounter(id, field) {
+  if (fbRemoteScriptsState !== "loaded") return;
+  fbDbRequest(`scripts/${encodeURIComponent(fbSafeKey(id))}/${field}`, { method: "PUT", body: { ".sv": { increment: 1 } } }, false).catch(() => {});
+}
+
 function syncUiAfterScriptsChange() {
   renderCategories();
   renderScripts();
@@ -2018,9 +2025,9 @@ function resolveSeasonCardSkin(season) {
 
 function getEffectiveCardSkin() {
   if (!fxPrefs || !fxPrefs.cardFx) return "none";
-  const chosen = fxPrefs.cardSkin || "season";
-  if (chosen === "season") return resolveSeasonCardSkin(fxActiveTheme || getEffectiveSeason());
-  return CARD_SKIN_KEYS.includes(chosen) ? chosen : "none";
+  // Chủ đề mùa không tác động lên ô script; chỉ áp dụng khi admin tự chọn kiểu phủ
+  const chosen = fxPrefs.cardSkin || "none";
+  return chosen === "season" ? "none" : chosen;
 }
 
 function buildCardSkinDecorHtml(skin) {
@@ -2215,9 +2222,7 @@ function openScriptModal(id) {
   activeScriptId = id;
   s.views = (Number(s.views) || 0) + 1;
   writeLS(STORAGE.SCRIPTS, scripts);
-  if (isAdmin() && fbAuth && fbRemoteScriptsState === "loaded") {
-    fbDbRequest(`scripts/${encodeURIComponent(fbSafeKey(s.id))}`, { method: "PATCH", body: { views: s.views } }, true).catch(() => {});
-  }
+  bumpScriptCounter(s.id, "views");
   renderStats();
   renderScripts();
 
@@ -2288,6 +2293,10 @@ function isAdmin() {
 }
 
 function updateAuthUI() {
+  // Chỉ admin mới thấy nút và bảng chỉnh chủ đề
+  $("navFxBtn")?.classList.toggle("hidden", !isAdmin());
+  if (!isAdmin()) $("fxPanelModal")?.classList.add("hidden");
+
   if (session && fbAuth) {
     const adminFlag = isAdmin();
     $("navAuthBtn").classList.add("hidden");
@@ -2608,7 +2617,6 @@ function refreshAdminData() {
   $("setIntroEnabled").checked = Boolean(settings.introEnabled);
   $("setCollabEnabled").checked = Boolean(settings.collabEnabled);
   $("setAutoFill").checked = Boolean(settings.autoFill);
-  if ($("setDefaultSeason")) $("setDefaultSeason").value = settings.defaultSeason || "auto";
 }
 
 function renderAdminScriptTable() {
@@ -3342,7 +3350,7 @@ function playTrackFromSearch(idx) {
 function hasBlockingOverlayAboveTogether() {
   const ids = [
     "fxPanelModal", "wifiInviteModal", "adminKickModal", "adminChatModal",
-    "authModal", "scriptModal", "welcomeNoticeModal",
+    "authModal", "scriptModal", "welcomeNoticeModal", "roomPinModal",
     "kickOverlay", "forceReloadOverlay", "banOverlay", "pairingFxOverlay"
   ];
   return ids.some((id) => {
@@ -3933,9 +3941,7 @@ function bindEvents() {
     if (ok) {
       s.copies = (Number(s.copies) || 0) + 1;
       writeLS(STORAGE.SCRIPTS, scripts);
-      if (isAdmin() && fbAuth && fbRemoteScriptsState === "loaded") {
-        fbDbRequest(`scripts/${encodeURIComponent(fbSafeKey(s.id))}`, { method: "PATCH", body: { copies: s.copies } }, true).catch(() => {});
-      }
+      bumpScriptCounter(s.id, "copies");
       $("smCopies").textContent = s.copies;
       $("smCopyBtn").textContent = "✓ Đã copy!";
       renderStats();
@@ -4119,8 +4125,7 @@ function bindEvents() {
       announcement: $("setAnnouncement").value.trim(),
       introEnabled: $("setIntroEnabled").checked,
       collabEnabled: $("setCollabEnabled").checked,
-      autoFill: $("setAutoFill").checked,
-      defaultSeason: $("setDefaultSeason") ? $("setDefaultSeason").value : "auto"
+      autoFill: $("setAutoFill").checked
     };
     instanceCooldown.clear();
     writeLS(STORAGE.SETTINGS, settings);
@@ -4533,12 +4538,14 @@ function applySystemData(data) {
     systemWelcomeNotice = null;
     systemAnnouncement = null;
     systemForceReload = null;
+    applyRemoteTheme(null);
     applyBranding();
     return;
   }
   systemWelcomeNotice = data.welcomeNotice && typeof data.welcomeNotice === "object" ? data.welcomeNotice : null;
   systemAnnouncement = data.announcement && typeof data.announcement === "object" ? data.announcement : null;
   systemForceReload = data.forceReload && typeof data.forceReload === "object" ? data.forceReload : null;
+  applyRemoteTheme(data.theme);
   applyBranding();
   if (systemForceReload) evaluateForceReload(systemForceReload, false);
   if (currentView === "admin") {
@@ -4576,6 +4583,7 @@ function applySystemSseEvent(type, payload) {
         systemWelcomeNotice = data.welcomeNotice;
         maybeShowLiveWelcomeNotice(prevAt);
       }
+      if ("theme" in data) applyRemoteTheme(data.theme);
       if ("announcement" in data) {
         systemAnnouncement = data.announcement;
         applyBranding();
@@ -4600,6 +4608,9 @@ function applySystemSseEvent(type, payload) {
     else fetchSystemConfig(false);
     maybeShowLiveWelcomeNotice(prevAt);
     if (currentView === "admin") populateBroadcastTab();
+  } else if (rootKey === "theme") {
+    if (parts.length === 1) applyRemoteTheme(data);
+    else fetchSystemConfig(false);
   } else if (rootKey === "announcement") {
     if (parts.length === 1) systemAnnouncement = data && typeof data === "object" ? data : null;
     else if (systemAnnouncement) systemAnnouncement[parts[1]] = data;
@@ -6251,7 +6262,7 @@ async function tgSyncMyMemberPresence(overrides = {}, codeOverride = null) {
   const code = codeOverride || tgRoomCode;
   if (!code || !myDeviceId) return null;
   try {
-    const res = await fbDbRequest(`listen_rooms/${code}/members/${encodeURIComponent(myDeviceId)}`, {
+    const res = await fbDbRequest(`listen_rooms/${tgKeyOf(code)}/members/${encodeURIComponent(myDeviceId)}`, {
       method: "PATCH",
       body: tgBuildMyMemberPayload(overrides)
     }, false);
@@ -6921,6 +6932,73 @@ async function clearMyWifiInvite() {
 }
 
 /* ---------- Tạo / Tham gia / Rời phòng Nghe Nhạc Chung ---------- */
+/* ---------- Mã PIN phòng ----------
+   Dữ liệu phòng nằm ở listen_rooms/<mã 6 số>_<khóa tạo từ PIN>.
+   Không biết PIN thì không biết đường dẫn, nên không đọc/ghi được phòng. */
+const tgRoomKeys = new Map(); // mã phòng -> khóa
+const tgRoomPins = new Map(); // mã phòng -> PIN (chỉ giữ trong bộ nhớ máy này)
+let tgPinFails = 0;
+let tgPinLockUntil = 0;
+let tgPinResolve = null;
+
+function tgKeyOf(code) {
+  return tgRoomKeys.get(code) || "none";
+}
+
+async function deriveRoomKey(code, pin) {
+  if (!window.crypto?.subtle) throw new Error("Cần mở trang bằng https:// để dùng phòng có mã PIN.");
+  const enc = new TextEncoder();
+  const material = await crypto.subtle.importKey("raw", enc.encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: enc.encode(`pedatore-room-${code}`), iterations: 100000, hash: "SHA-256" },
+    material, 128
+  );
+  const hex = Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${code}_${hex}`;
+}
+
+function closeRoomPin(value) {
+  $("roomPinModal")?.classList.add("hidden");
+  const done = tgPinResolve;
+  tgPinResolve = null;
+  if (done) done(value);
+}
+
+// Hiện hộp nhập PIN, trả về chuỗi 4 số hoặc null nếu hủy
+function askRoomPin({ title, desc, button, value = "", error = "" }) {
+  closeRoomPin(null);
+  $("roomPinTitle").textContent = title;
+  $("roomPinDesc").textContent = desc;
+  $("roomPinOk").textContent = button;
+  $("roomPinError").textContent = error;
+  $("roomPinError").classList.toggle("hidden", !error);
+  const input = $("roomPinInput");
+  input.value = value;
+  $("roomPinModal").classList.remove("hidden");
+  setTimeout(() => { input.focus(); input.select(); }, 30);
+  return new Promise((resolve) => { tgPinResolve = resolve; });
+}
+
+function bindRoomPinModal() {
+  const input = $("roomPinInput");
+  input.addEventListener("input", () => { input.value = input.value.replace(/\D/g, "").slice(0, 4); });
+  $("roomPinForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!/^\d{4}$/.test(input.value)) {
+      $("roomPinError").textContent = "Mã PIN gồm đúng 4 chữ số.";
+      $("roomPinError").classList.remove("hidden");
+      return;
+    }
+    tgUnlockAudioForIOS();
+    closeRoomPin(input.value);
+  });
+  $("roomPinCancel").addEventListener("click", () => closeRoomPin(null));
+  $("roomPinModal").addEventListener("click", (e) => { if (e.target === $("roomPinModal")) closeRoomPin(null); });
+  $("roomPinModal").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); closeRoomPin(null); }
+  });
+}
+
 function generate6DigitCode() {
   return String(Math.floor(100000 + Math.random() * 900000));
 }
@@ -6931,6 +7009,13 @@ async function createTogetherRoom(withAnim = true) {
   if (errEl) errEl.classList.add("hidden");
 
   const code = generate6DigitCode();
+  const pin = await askRoomPin({
+    title: "Đặt mã PIN cho phòng",
+    desc: "Bạn bè cần mã PIN 4 số này để vào phòng. Bạn có thể đổi số gợi ý.",
+    button: "Tạo phòng",
+    value: String(Math.floor(1000 + Math.random() * 9000))
+  });
+  if (!pin) return null;
   const prof = tgGetMyDeviceProfile();
   const selectedPolicy = $("tgRoomDevicePolicy")?.value || "all";
   const curTrack = queue[queueIndex] || null;
@@ -6975,7 +7060,9 @@ async function createTogetherRoom(withAnim = true) {
   };
 
   try {
-    const createdRes = await fbDbRequest(`listen_rooms/${code}`, { method: "PUT", body: roomInit }, false);
+    tgRoomKeys.set(code, await deriveRoomKey(code, pin));
+    tgRoomPins.set(code, pin);
+    const createdRes = await fbDbRequest(`listen_rooms/${tgKeyOf(code)}`, { method: "PUT", body: roomInit }, false);
     tgUpdateServerOffset(createdRes?.createdAt || createdRes?.members?.[myDeviceId]?.lastSeen);
     renderMyDeviceStrip("ready", "● Đã kết nối phòng");
     if (withAnim) {
@@ -6984,7 +7071,7 @@ async function createTogetherRoom(withAnim = true) {
         rightLabel: `#${code}`,
         rightIcon: selectedPolicy === "mobile" ? "📱" : selectedPolicy === "desktop" ? "💻" : "🎵",
         title: `Phòng #${code} đã sẵn sàng!`,
-        sub: "Chia sẻ mã 6 số hoặc mời thiết bị cùng Wi-Fi để nghe chung"
+        sub: `Gửi bạn bè mã ${code} và PIN ${pin} để nghe chung`
       });
     }
     await enterTogetherRoom(code, true);
@@ -7015,15 +7102,36 @@ async function joinTogetherRoomByCode(rawCode, pairSource = "MÃ 6 CHỮ SỐ", 
     return false;
   }
   const prof = tgGetMyDeviceProfile();
+  if (tgRoomCode === code) return true;
   try {
-    const existing = await fbDbRequest(`listen_rooms/${code}`, {}, false);
-    if (!existing || !existing.hostId) {
-      if (errEl) {
-        errEl.textContent = `Không tìm thấy phòng #${code}. Kiểm tra lại mã 6 số hoặc tạo phòng mới.`;
-        errEl.classList.remove("hidden");
+    let existing = null;
+    let key = "";
+    let pin = "";
+    let pinError = "";
+    while (!existing?.hostId) {
+      const wait = Math.ceil((tgPinLockUntil - Date.now()) / 1000);
+      if (wait > 0) {
+        toast(`Nhập sai quá nhiều lần, thử lại sau ${wait} giây.`);
+        return false;
       }
-      return false;
+      pin = await askRoomPin({
+        title: `Vào phòng #${code}`,
+        desc: "Nhập mã PIN 4 số do chủ phòng đặt.",
+        button: "Vào phòng",
+        error: pinError
+      });
+      if (!pin) return false;
+      key = await deriveRoomKey(code, pin);
+      existing = await fbDbRequest(`listen_rooms/${key}`, {}, false);
+      if (!existing?.hostId) {
+        pinError = "Sai mã PIN, hoặc phòng này không còn.";
+        if (++tgPinFails >= 5) {
+          tgPinFails = 0;
+          tgPinLockUntil = Date.now() + 60000;
+        }
+      }
     }
+    tgPinFails = 0;
 
     const policy = existing.devicePolicy || "all";
     if (policy === "mobile" && prof.category !== "mobile") {
@@ -7042,8 +7150,10 @@ async function joinTogetherRoomByCode(rawCode, pairSource = "MÃ 6 CHỮ SỐ", 
     if (tgRoomCode && tgRoomCode !== code) {
       await leaveTogetherRoom(true);
     }
+    tgRoomKeys.set(code, key);
+    tgRoomPins.set(code, pin);
 
-    const joinedMemberRes = await fbDbRequest(`listen_rooms/${code}/members/${encodeURIComponent(myDeviceId)}`, {
+    const joinedMemberRes = await fbDbRequest(`listen_rooms/${tgKeyOf(code)}/members/${encodeURIComponent(myDeviceId)}`, {
       method: "PUT",
       body: {
         deviceId: myDeviceId,
@@ -7095,6 +7205,7 @@ async function enterTogetherRoom(code, isCreator = false) {
   switchTogetherRoomTab("voice");
   updateWatchTogetherUI();
   $("tgRoomCodeText").textContent = code;
+  $("tgRoomPinText").textContent = `PIN ${tgRoomPins.get(code) || "----"}`;
   $("tgPillCode").textContent = code;
   $("navTogetherBtn")?.classList.add("in-room");
   $("mwTogetherBtn")?.classList.add("active-room");
@@ -7114,7 +7225,7 @@ async function leaveTogetherRoom(silent = false) {
 
   try {
     await postRoomSystemMessage(`👋 ${tgMyDisplayName()} đã rời phòng.`, oldCode);
-    await fbDbRequest(`listen_rooms/${oldCode}/members/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
+    await fbDbRequest(`listen_rooms/${tgKeyOf(oldCode)}/members/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
   } catch {}
 
   tgRoomCode = null;
@@ -7163,7 +7274,7 @@ function startTogetherRoomListeners() {
 
   if (typeof EventSource !== "undefined" && typeof FB_DB === "string" && FB_DB) {
     try {
-      const es = new EventSource(`${FB_DB}/listen_rooms/${tgRoomCode}.json`);
+      const es = new EventSource(`${FB_DB}/listen_rooms/${tgKeyOf(tgRoomCode)}.json`);
       const onEv = () => {
         if (tgRoomCode) fetchAndApplyRoomSnapshot(false);
       };
@@ -7191,7 +7302,7 @@ function startTogetherRoomListeners() {
 async function fetchAndApplyRoomSnapshot(forceSyncPlayback = false) {
   if (!tgRoomCode) return;
   try {
-    const data = await fbDbRequest(`listen_rooms/${tgRoomCode}`, {}, false);
+    const data = await fbDbRequest(`listen_rooms/${tgKeyOf(tgRoomCode)}`, {}, false);
     if (!data) return;
     tgRoomData = data;
     // Nếu bản ghi của chính mình vô tình bị mất trên DB (do Safari background/beforeunload), tự khôi phục ngay
@@ -7236,7 +7347,7 @@ async function publishRoomPlayback(partial) {
   };
   tgLastAppliedSig = `${payload.seq}:${payload.track?.id || ""}:${payload.isPlaying}:${payload.watchMode}`;
   try {
-    const pbRes = await fbDbRequest(`listen_rooms/${tgRoomCode}/playback`, { method: "PUT", body: payload }, false);
+    const pbRes = await fbDbRequest(`listen_rooms/${tgKeyOf(tgRoomCode)}/playback`, { method: "PUT", body: payload }, false);
     tgUpdateServerOffset(pbRes?.updatedAt);
   } catch {}
 }
@@ -7615,7 +7726,7 @@ async function postRoomSystemMessage(text, codeOverride = null) {
   const code = codeOverride || tgRoomCode;
   if (!code) return;
   try {
-    await fbDbRequest(`listen_rooms/${code}/chat`, {
+    await fbDbRequest(`listen_rooms/${tgKeyOf(code)}/chat`, {
       method: "POST",
       body: {
         type: "system",
@@ -7634,7 +7745,7 @@ async function sendRoomChatMessage(text) {
   if (!clean || !tgRoomCode) return;
   const prof = tgGetMyDeviceProfile();
   try {
-    await fbDbRequest(`listen_rooms/${tgRoomCode}/chat`, {
+    await fbDbRequest(`listen_rooms/${tgKeyOf(tgRoomCode)}/chat`, {
       method: "POST",
       body: {
         type: "msg",
@@ -7770,7 +7881,7 @@ function startVoiceSignalListeners() {
   // EventSource thời gian thực cho tín hiệu WebRTC (<150ms)
   if (typeof EventSource !== "undefined" && typeof FB_DB === "string" && FB_DB) {
     try {
-      const es = new EventSource(`${FB_DB}/listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}.json`);
+      const es = new EventSource(`${FB_DB}/listen_rooms/${tgKeyOf(tgRoomCode)}/voice_signals/${encodeURIComponent(myDeviceId)}.json`);
       const trigger = () => {
         if (tgInVoice && tgRoomCode) pollVoiceSignals();
       };
@@ -7826,7 +7937,7 @@ async function joinVoiceChat() {
 
   // QUAN TRỌNG: Xóa tín hiệu cũ TRƯỚC khi đánh dấu inVoice:true để KHÔNG xóa nhầm Offer của đối phương vừa gửi sang
   try {
-    await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
+    await fbDbRequest(`listen_rooms/${tgKeyOf(tgRoomCode)}/voice_signals/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
   } catch {}
 
   startVoiceSignalListeners();
@@ -7875,7 +7986,7 @@ async function leaveVoiceChat(silent = false) {
   if (tgRoomCode) {
     await tgSyncMyMemberPresence({ inVoice: false, muted: false, voiceSessionId: "" });
     try {
-      await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
+      await fbDbRequest(`listen_rooms/${tgKeyOf(tgRoomCode)}/voice_signals/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
     } catch {}
     if (!silent) await postRoomSystemMessage(`📞 ${tgMyDisplayName()} đã rời Voice Chat.`);
   }
@@ -7896,7 +8007,7 @@ async function reconnectAllVoicePeers() {
   tgVoiceSessionId = `vs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
   try {
-    await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
+    await fbDbRequest(`listen_rooms/${tgKeyOf(tgRoomCode)}/voice_signals/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
   } catch {}
   await tgSyncMyMemberPresence({ inVoice: true, muted: tgMicMuted, voiceSessionId: tgVoiceSessionId });
   await fetchAndApplyRoomSnapshot(false);
@@ -7961,7 +8072,7 @@ function toggleVoiceDeafen() {
 async function sendVoiceSignal(targetPeerId, type, data, connId = "") {
   if (!tgRoomCode) return;
   try {
-    await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(targetPeerId)}`, {
+    await fbDbRequest(`listen_rooms/${tgKeyOf(tgRoomCode)}/voice_signals/${encodeURIComponent(targetPeerId)}`, {
       method: "POST",
       body: {
         from: myDeviceId,
@@ -8164,7 +8275,7 @@ async function pollVoiceSignals() {
   if (!tgInVoice || !tgRoomCode || tgVoicePollingNow) return;
   tgVoicePollingNow = true;
   try {
-    const raw = await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}`, {}, false);
+    const raw = await fbDbRequest(`listen_rooms/${tgKeyOf(tgRoomCode)}/voice_signals/${encodeURIComponent(myDeviceId)}`, {}, false);
     if (!raw || typeof raw !== "object") return;
 
     // Sắp xếp đúng thứ tự thời gian & ưu tiên offer/answer trước ice
@@ -8181,7 +8292,7 @@ async function pollVoiceSignals() {
       tgProcessedSignals.add(sigId);
 
       // Xóa gói đã nhận ngay để hộp thư gọn
-      fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}/${encodeURIComponent(sigId)}`, {
+      fbDbRequest(`listen_rooms/${tgKeyOf(tgRoomCode)}/voice_signals/${encodeURIComponent(myDeviceId)}/${encodeURIComponent(sigId)}`, {
         method: "DELETE"
       }, false).catch(() => {});
 
@@ -8612,6 +8723,7 @@ function initListenTogetherSystem() {
     if (e.target === $("togetherModal")) closeTogetherModal();
   });
 
+  bindRoomPinModal();
   $("tgCreateRoomBtn")?.addEventListener("click", () => {
     tgUnlockAudioForIOS();
     createTogetherRoom(true);
@@ -8654,7 +8766,7 @@ function initListenTogetherSystem() {
   $("tgAllowGuestCtrl")?.addEventListener("change", async () => {
     if (!tgRoomCode || !tgIsHost()) return;
     try {
-      await fbDbRequest(`listen_rooms/${tgRoomCode}`, {
+      await fbDbRequest(`listen_rooms/${tgKeyOf(tgRoomCode)}`, {
         method: "PATCH",
         body: { allowGuestControl: $("tgAllowGuestCtrl").checked }
       }, false);
@@ -8791,7 +8903,7 @@ function initListenTogetherSystem() {
     const isMobile = tgGetMyDeviceProfile().category === "mobile";
     if (!isMobile && tgRoomCode && myDeviceId && typeof FB_DB === "string" && FB_DB) {
       try {
-        fetch(`${FB_DB}/listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}.json`, {
+        fetch(`${FB_DB}/listen_rooms/${tgKeyOf(tgRoomCode)}/members/${encodeURIComponent(myDeviceId)}.json`, {
           method: "DELETE",
           keepalive: true
         });
@@ -8833,7 +8945,7 @@ const FX_DEFAULTS = {
   themeTint: true,
   decor: true,
   cardFx: true,
-  cardSkin: "season" // season | none | snowcap | frozen | hacker | lights | ac | tet | rgb
+  cardSkin: "none" // none | snowcap | frozen | hacker | lights | ac | tet | rgb
 };
 
 let fxPrefs = { ...FX_DEFAULTS };
@@ -8857,26 +8969,60 @@ function resolveAutoSeason(date = new Date()) {
 }
 
 function getEffectiveSeason() {
-  const chosen = fxPrefs.season || settings.defaultSeason || "auto";
+  const chosen = fxPrefs.season || "auto";
   if (chosen === "auto") return resolveAutoSeason();
   return SEASON_META[chosen] ? chosen : "none";
 }
 
+/* ---- Chủ đề dùng chung cho mọi máy: Database system/theme ---- */
+let themeSaveTimer = null;
+let themeConfirmed = null; // bản đã lưu thành công trên Database
+
+function normalizeTheme(data) {
+  const out = { ...FX_DEFAULTS };
+  if (data && typeof data === "object") {
+    Object.keys(FX_DEFAULTS).forEach((k) => {
+      if (typeof data[k] === typeof FX_DEFAULTS[k]) out[k] = data[k];
+    });
+  }
+  return out;
+}
+
+// Nhận chủ đề từ Database (khi vào trang hoặc khi admin vừa đổi)
+function applyRemoteTheme(data) {
+  if (themeSaveTimer) return; // admin đang chỉnh dở, không ghi đè
+  const next = normalizeTheme(data);
+  themeConfirmed = next;
+  writeLS(STORAGE.THEME, next);
+  if (JSON.stringify(next) === JSON.stringify(fxPrefs)) return;
+  fxPrefs = { ...next };
+  applySeasonalFx();
+}
+
 function saveFxPrefs() {
-  writeLS(STORAGE.FX_PREFS, fxPrefs);
+  if (!isAdmin()) return;
+  clearTimeout(themeSaveTimer);
+  themeSaveTimer = setTimeout(async () => {
+    themeSaveTimer = null;
+    const payload = { ...fxPrefs };
+    try {
+      await fbDbRequest("system/theme", { method: "PUT", body: payload }, true);
+      themeConfirmed = payload;
+      writeLS(STORAGE.THEME, payload);
+    } catch (err) {
+      if (/permission/i.test(err.message)) toast("Database từ chối lưu chủ đề — kiểm tra Rules của nhánh system.");
+      else if (err.status === 401 || err.message === "AUTH_REQUIRED") handleFbSessionExpired();
+      else toast(formatFbWriteError(err));
+      fxPrefs = normalizeTheme(themeConfirmed);
+      applySeasonalFx();
+    }
+  }, 500);
 }
 
 function loadFxPrefs() {
-  const saved = readLS(STORAGE.FX_PREFS, null);
-  if (saved && typeof saved === "object") {
-    fxPrefs = { ...FX_DEFAULTS, ...saved };
-  } else {
-    fxPrefs = { ...FX_DEFAULTS, season: settings.defaultSeason || "auto" };
-  }
-  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (!saved && prefersReduced) {
-    fxPrefs.enabled = false;
-  }
+  // applyRemoteTheme đã chạy trước đó nếu đọc được Database; nếu không thì dùng bản lưu tạm
+  if (themeConfirmed) return;
+  fxPrefs = normalizeTheme(readLS(STORAGE.THEME, null));
 }
 
 function stopSeasonCanvas() {
@@ -9201,9 +9347,9 @@ function drawSeasonParticle(ctx, p, timeSec) {
     // Dơi Halloween
     const flap = Math.sin(timeSec * 9 + p.phase) * p.r * 0.5;
     ctx.translate(p.x, p.y);
-    ctx.fillStyle = "#2e1065";
-    ctx.strokeStyle = "rgba(192,132,252,0.45)";
-    ctx.lineWidth = 0.8;
+    ctx.fillStyle = "#6d28d9";
+    ctx.strokeStyle = "rgba(216,180,254,0.85)";
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.quadraticCurveTo(-p.r * 0.8, -p.r * 0.7 + flap, -p.r * 1.6, flap * 0.4);
@@ -9219,6 +9365,7 @@ function drawSeasonParticle(ctx, p, timeSec) {
 function startSeasonCanvas(theme) {
   stopSeasonCanvas();
   if (!fxPrefs.enabled || theme === "none") return;
+  if (!isAdmin() && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
 
   const canvas = $("seasonFxCanvas");
   if (!canvas) return;
@@ -9328,7 +9475,7 @@ function startSeasonCanvas(theme) {
           sp.vy += 0.04 * speed;
           sp.vx *= 0.985;
           ctx.beginPath();
-          ctx.arc(sp.x, sp.y, sp.r * fw.life, 0, Math.PI * 2);
+          ctx.arc(sp.x, sp.y, Math.max(0, sp.r * fw.life), 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
@@ -9350,6 +9497,12 @@ function startSeasonCanvas(theme) {
       if (p.x > w + 40) p.x = -25;
       else if (p.x < -40) p.x = w + 25;
     }
+
+    // Xóa phần hạt đè lên ô script
+    document.querySelectorAll("#scriptsGrid .script-card").forEach((card) => {
+      const r = card.getBoundingClientRect();
+      if (r.width && r.bottom > 0 && r.top < h) ctx.clearRect(r.left, r.top, r.width, r.height);
+    });
   };
   fxRafId = requestAnimationFrame(tick);
 }
@@ -9393,8 +9546,10 @@ function applySeasonalFx() {
 
   if (fxPrefs.themeTint && effective !== "none") {
     document.body.dataset.seasonTint = effective;
+    document.documentElement.dataset.seasonTint = effective;
   } else {
     delete document.body.dataset.seasonTint;
+    delete document.documentElement.dataset.seasonTint;
   }
   document.body.classList.toggle("no-card-fx", !fxPrefs.cardFx);
 
@@ -9405,10 +9560,18 @@ function applySeasonalFx() {
 }
 
 function initSeasonalFxSystem() {
+  // Ghi lại chiều cao thanh menu để trang trí treo ngay bên dưới
+  const nav = document.querySelector(".navbar");
+  if (nav) {
+    const setNavH = () => document.documentElement.style.setProperty("--nav-h", `${nav.offsetHeight}px`);
+    setNavH();
+    if (window.ResizeObserver) new ResizeObserver(setNavH).observe(nav);
+  }
   loadFxPrefs();
   applySeasonalFx();
 
   const openPanel = () => {
+    if (!isAdmin()) return;
     updateFxPanelUI();
     $("fxPanelModal")?.classList.remove("hidden");
     updateYtBoxVisibility();
@@ -9479,7 +9642,7 @@ function initSeasonalFxSystem() {
     });
   });
   $("fxResetBtn")?.addEventListener("click", () => {
-    fxPrefs = { ...FX_DEFAULTS, season: settings.defaultSeason || "auto" };
+    fxPrefs = { ...FX_DEFAULTS };
     saveFxPrefs();
     applySeasonalFx();
     toast("↺ Đã đặt lại hiệu ứng về mặc định");
