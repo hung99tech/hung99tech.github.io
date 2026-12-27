@@ -5893,23 +5893,22 @@ function bindNewFeatureEvents() {
    GHÉP ĐÔI (6 SỐ / CÙNG WI-FI), VOICE CHAT (WEBRTC) & CHAT PHÒNG
    ===================================================================== */
 
-const TG_ICE_SERVERS = [
+// ===== CẤU HÌNH TURN (Metered) =====
+const TG_TURN_USERNAME = "50e5294b2b056dbe1b34444d";
+const TG_TURN_PASSWORD = "YN+yEx3DtnL4TySR";
+
+const tgIceServers = [
+  { urls: "stun:stun.relay.metered.ca:80" },
   { urls: "stun:stun.l.google.com:19302" },
-  { urls: "stun:stun1.l.google.com:19302" },
-  { urls: "stun:stun2.l.google.com:19302" },
-  { urls: "stun:stun3.l.google.com:19302" },
-  { urls: "stun:stun4.l.google.com:19302" },
-  { urls: "stun:global.stun.twilio.com:3478" },
-  { urls: "stun:openrelay.metered.ca:80" },
   {
     urls: [
-      "turn:openrelay.metered.ca:80",
-      "turn:openrelay.metered.ca:443",
-      "turn:openrelay.metered.ca:443?transport=tcp",
-      "turns:openrelay.metered.ca:443?transport=tcp"
+      "turn:global.relay.metered.ca:80",
+      "turn:global.relay.metered.ca:80?transport=tcp",
+      "turn:global.relay.metered.ca:443",
+      "turns:global.relay.metered.ca:443?transport=tcp"
     ],
-    username: "openrelayproject",
-    credential: "openrelayproject"
+    username: TG_TURN_USERNAME,
+    credential: TG_TURN_PASSWORD
   }
 ];
 
@@ -7676,7 +7675,7 @@ function toggleVoiceDeafen() {
   updateVoiceControlsUI();
 }
 
-async function sendVoiceSignal(targetPeerId, type, data) {
+async function sendVoiceSignal(targetPeerId, type, data, connId = "") {
   if (!tgRoomCode) return;
   try {
     await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(targetPeerId)}`, {
@@ -7686,6 +7685,7 @@ async function sendVoiceSignal(targetPeerId, type, data) {
         sessionId: tgVoiceSessionId,
         type,
         data,
+        connId,
         ts: Date.now()
       }
     }, false);
@@ -7726,19 +7726,27 @@ function scheduleVoicePeerRecovery(peerId) {
 async function initiateVoiceOffer(peerId) {
   if (!tgInVoice || !tgRoomCode) return;
   const pc = createOrGetVoicePeer(peerId);
+  pc.tgConnId = pc.tgConnId || `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  // Quá 15 giây chưa nối được (mất offer/answer, ICE treo) thì tự thử lại
+  setTimeout(() => {
+    if (!tgInVoice || tgPeerConns.get(peerId) !== pc) return;
+    if (pc.connectionState === "connected" || ["connected", "completed"].includes(pc.iceConnectionState)) return;
+    cleanupVoicePeer(peerId);
+    initiateVoiceOffer(peerId);
+  }, 15000);
   try {
     tgPeerConnStateMap.set(peerId, { state: "connecting", transport: "" });
     updateVoiceControlsUI();
     const offer = await pc.createOffer({ offerToReceiveAudio: true });
     await pc.setLocalDescription(offer);
-    await sendVoiceSignal(peerId, "offer", pc.localDescription.toJSON());
+    await sendVoiceSignal(peerId, "offer", pc.localDescription.toJSON(), pc.tgConnId);
   } catch {}
 }
 
 function createOrGetVoicePeer(peerId) {
   if (tgPeerConns.has(peerId)) return tgPeerConns.get(peerId);
   const pc = new RTCPeerConnection({
-    iceServers: TG_ICE_SERVERS,
+    iceServers: tgIceServers,
     iceCandidatePoolSize: 4
   });
   tgPeerConnStateMap.set(peerId, { state: "connecting", transport: "" });
@@ -7748,7 +7756,7 @@ function createOrGetVoicePeer(peerId) {
   }
   pc.onicecandidate = (e) => {
     if (e.candidate) {
-      sendVoiceSignal(peerId, "ice", e.candidate.toJSON());
+      sendVoiceSignal(peerId, "ice", e.candidate.toJSON(), pc.tgConnId);
     }
   };
   pc.ontrack = (e) => {
@@ -7857,7 +7865,7 @@ async function syncVoicePeersWithRoomMembers() {
     const prevSession = tgPeerVoiceSessionMap.get(peerId) || "";
 
     // Nếu đối phương thoát ra vào lại Voice (đổi phiên), dọn kết nối cũ để bắt tay lại ngay
-    if (remoteSession && prevSession && remoteSession !== prevSession) {
+    if (myDeviceId < peerId && remoteSession && prevSession && remoteSession !== prevSession) {
       cleanupVoicePeer(peerId);
     }
     if (remoteSession) tgPeerVoiceSessionMap.set(peerId, remoteSession);
@@ -7910,6 +7918,17 @@ async function pollVoiceSignals() {
           continue;
         }
 
+        const current = tgPeerConns.get(peerId);
+        const connId = String(sig.connId || "");
+        if (myDeviceId < peerId) {
+          // Mình là bên gọi: bỏ answer/ice của lần kết nối cũ
+          if (!current || (connId && connId !== current.tgConnId)) continue;
+        } else if (connId && current?.tgConnId && connId !== current.tgConnId) {
+          // Mình là bên nghe: bỏ tín hiệu cũ, gặp lần kết nối mới thì làm lại từ đầu
+          if (connId < current.tgConnId) continue;
+          cleanupVoicePeer(peerId);
+        }
+
         if (sig.type === "offer" && sig.data) {
           let pc = tgPeerConns.get(peerId);
           // Nếu đang có kết nối cũ bị lỗi hoặc chưa ổn định (glare / reconnect), tạo mới sạch sẽ
@@ -7918,11 +7937,12 @@ async function pollVoiceSignals() {
             pc = null;
           }
           if (!pc) pc = createOrGetVoicePeer(peerId);
+          pc.tgConnId = connId;
           await pc.setRemoteDescription(new RTCSessionDescription(sig.data));
           await flushPendingIceCandidates(peerId, pc);
           const ans = await pc.createAnswer();
           await pc.setLocalDescription(ans);
-          await sendVoiceSignal(peerId, "answer", pc.localDescription.toJSON());
+          await sendVoiceSignal(peerId, "answer", pc.localDescription.toJSON(), pc.tgConnId);
         } else if (sig.type === "answer" && sig.data) {
           const pc = tgPeerConns.get(peerId);
           if (pc && pc.signalingState === "have-local-offer") {
@@ -7931,6 +7951,7 @@ async function pollVoiceSignals() {
           }
         } else if (sig.type === "ice" && sig.data) {
           const pc = createOrGetVoicePeer(peerId);
+          pc.tgConnId = pc.tgConnId || connId;
           if (pc.remoteDescription && pc.remoteDescription.type) {
             await pc.addIceCandidate(new RTCIceCandidate(sig.data));
           } else {
