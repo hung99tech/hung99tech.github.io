@@ -9,7 +9,7 @@ const FIREBASE_CONFIG = {
   memberEmailDomain: "members.predatore.app"
 };
 
-const APP_VERSION = "2.5.0";
+const APP_VERSION = "2.4.0";
 const PAGE_LOADED_AT = Date.now();
 
 const STORAGE = {
@@ -2003,6 +2003,26 @@ function getHighlightBadgeMeta(fx) {
 
 const CARD_SKIN_KEYS = ["snowcap", "frozen", "hacker", "lights", "ac", "tet", "rgb"];
 
+function resolveSeasonCardSkin(season) {
+  const map = {
+    noel: "snowcap",
+    winter: "frozen",
+    tet: "tet",
+    summer: "ac",
+    meteor: "rgb",
+    midautumn: "lights",
+    halloween: "lights"
+  };
+  return map[season] || "none";
+}
+
+function getEffectiveCardSkin() {
+  if (!fxPrefs || !fxPrefs.cardFx) return "none";
+  const chosen = fxPrefs.cardSkin || "season";
+  if (chosen === "season") return resolveSeasonCardSkin(fxActiveTheme || getEffectiveSeason());
+  return CARD_SKIN_KEYS.includes(chosen) ? chosen : "none";
+}
+
 function buildCardSkinDecorHtml(skin) {
   if (!skin || skin === "none") return "";
   if (skin === "snowcap") {
@@ -2113,7 +2133,7 @@ function renderScripts() {
 
   list = sortScriptsList(list, sort);
   const hlMap = computeScriptHighlightMap(scripts);
-  const allowCardFx = typeof fxPrefs === "undefined" ? true : Boolean(fxPrefs.cardFx);
+  const globalSkin = getEffectiveCardSkin();
 
   const grid = $("scriptsGrid");
   if (!list.length) {
@@ -2128,10 +2148,9 @@ function renderScripts() {
     const fx = hlMap.get(s.id) || "";
     const fxMeta = getHighlightBadgeMeta(fx);
     const fxCardCls = fxMeta ? `card-fx-${fx}` : "";
-    // Hiệu ứng trang trí khung (tuyết đọng, đóng băng, hacker, đèn, điều hòa, bánh chưng...) CHỈ áp dụng theo từng script được chỉnh trong Sửa Script
-    const perCardSkin = CARD_SKIN_KEYS.includes(fx) ? fx : "none";
-    const skinCls = allowCardFx && perCardSkin !== "none" ? `card-skin-${perCardSkin}` : "";
-    const skinDecorHtml = allowCardFx ? buildCardSkinDecorHtml(perCardSkin) : "";
+    const effectiveSkin = CARD_SKIN_KEYS.includes(fx) ? fx : globalSkin;
+    const skinCls = effectiveSkin && effectiveSkin !== "none" ? `card-skin-${effectiveSkin}` : "";
+    const skinDecorHtml = (typeof fxPrefs !== "undefined" && !fxPrefs.cardFx) ? "" : buildCardSkinDecorHtml(effectiveSkin);
     const fxRibbonHtml = fxMeta ? `<span class="card-fx-ribbon ${fxMeta.cls}">${fxMeta.label}</span>` : "";
     const tags = (s.tags || []).slice(0, 3).map((t) => `<span class="tag">#${esc(t)}</span>`).join("");
     return `
@@ -2277,13 +2296,10 @@ function updateAuthUI() {
     $("userRoleBadge").textContent = adminFlag ? "ADMIN" : "MEMBER";
     $("userRoleBadge").classList.toggle("admin", adminFlag);
     $("navAdminBtn").classList.toggle("hidden", !adminFlag);
-    $("navFxBtn")?.classList.toggle("hidden", !adminFlag);
   } else {
     $("navAuthBtn").classList.remove("hidden");
     $("userPill").classList.add("hidden");
     $("navAdminBtn").classList.add("hidden");
-    $("navFxBtn")?.classList.add("hidden");
-    $("fxPanelModal")?.classList.add("hidden");
   }
 }
 
@@ -4523,9 +4539,6 @@ function applySystemData(data) {
   systemWelcomeNotice = data.welcomeNotice && typeof data.welcomeNotice === "object" ? data.welcomeNotice : null;
   systemAnnouncement = data.announcement && typeof data.announcement === "object" ? data.announcement : null;
   systemForceReload = data.forceReload && typeof data.forceReload === "object" ? data.forceReload : null;
-  if (data.theme && typeof data.theme === "object" && typeof applyRemoteTheme === "function") {
-    applyRemoteTheme(data.theme);
-  }
   applyBranding();
   if (systemForceReload) evaluateForceReload(systemForceReload, false);
   if (currentView === "admin") {
@@ -4571,9 +4584,6 @@ function applySystemSseEvent(type, payload) {
         systemForceReload = data.forceReload;
         if (systemForceReload) evaluateForceReload(systemForceReload, true);
       }
-      if ("theme" in data && data.theme && typeof data.theme === "object" && typeof applyRemoteTheme === "function") {
-        applyRemoteTheme(data.theme);
-      }
       if (currentView === "admin") {
         renderAdminOnlineTable();
         populateBroadcastTab();
@@ -4602,12 +4612,6 @@ function applySystemSseEvent(type, payload) {
     if (currentView === "admin") {
       renderAdminOnlineTable();
       populateBroadcastTab();
-    }
-  } else if (rootKey === "theme") {
-    if (parts.length === 1 && data && typeof data === "object" && typeof applyRemoteTheme === "function") {
-      applyRemoteTheme(data);
-    } else if (parts.length > 1) {
-      fetchSystemConfig(false);
     }
   }
 }
@@ -8828,7 +8832,8 @@ const FX_DEFAULTS = {
   speed: 1.0,
   themeTint: true,
   decor: true,
-  cardFx: true
+  cardFx: true,
+  cardSkin: "season" // season | none | snowcap | frozen | hacker | lights | ac | tet | rgb
 };
 
 let fxPrefs = { ...FX_DEFAULTS };
@@ -8838,51 +8843,6 @@ let fxMeteors = [];
 let fxFireworks = [];
 let fxActiveTheme = "none";
 let fxResizeTimer = null;
-let fxZoneObserver = null;
-let systemThemeRemote = null;
-
-function applyRemoteTheme(remoteObj) {
-  if (!remoteObj || typeof remoteObj !== "object") return;
-  systemThemeRemote = remoteObj;
-  fxPrefs = {
-    enabled: remoteObj.enabled !== undefined ? Boolean(remoteObj.enabled) : FX_DEFAULTS.enabled,
-    season: SEASON_META[remoteObj.season] ? remoteObj.season : FX_DEFAULTS.season,
-    density: Math.max(0.4, Math.min(1.8, Number(remoteObj.density) || FX_DEFAULTS.density)),
-    speed: Math.max(0.5, Math.min(2.0, Number(remoteObj.speed) || FX_DEFAULTS.speed)),
-    themeTint: remoteObj.themeTint !== undefined ? Boolean(remoteObj.themeTint) : FX_DEFAULTS.themeTint,
-    decor: remoteObj.decor !== undefined ? Boolean(remoteObj.decor) : FX_DEFAULTS.decor,
-    cardFx: remoteObj.cardFx !== undefined ? Boolean(remoteObj.cardFx) : FX_DEFAULTS.cardFx
-  };
-  writeLS(STORAGE.FX_PREFS, fxPrefs);
-  if (typeof applySeasonalFx === "function") applySeasonalFx();
-}
-
-async function saveThemeToFirebase(showNotice = true) {
-  if (!isAdmin() || !fbAuth) {
-    if (showNotice) toast("Chỉ Admin mới có quyền lưu chủ đề trang chủ.");
-    return false;
-  }
-  const payload = {
-    enabled: Boolean(fxPrefs.enabled),
-    season: fxPrefs.season || "auto",
-    density: Number(fxPrefs.density) || 1,
-    speed: Number(fxPrefs.speed) || 1,
-    themeTint: Boolean(fxPrefs.themeTint),
-    decor: Boolean(fxPrefs.decor),
-    cardFx: Boolean(fxPrefs.cardFx),
-    updatedAt: Date.now(),
-    updatedBy: session?.username || "admin"
-  };
-  try {
-    await fbDbRequest("system/theme", { method: "PUT", body: payload }, true);
-    systemThemeRemote = payload;
-    if (showNotice) toast("🌐 Đã lưu chủ đề lên Database — mọi khách đều thấy ngay!");
-    return true;
-  } catch (err) {
-    if (showNotice) toast(formatFbWriteError(err));
-    return false;
-  }
-}
 
 function resolveAutoSeason(date = new Date()) {
   const m = date.getMonth(); // 0..11
@@ -9261,59 +9221,52 @@ function startSeasonCanvas(theme) {
   if (!fxPrefs.enabled || theme === "none") return;
 
   const canvas = $("seasonFxCanvas");
-  const zone = $("homeFxZone");
-  if (!canvas || !zone) return;
+  if (!canvas) return;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
   canvas.classList.remove("hidden");
 
-  let zoneW = Math.max(300, Math.round(zone.clientWidth || window.innerWidth));
-  let zoneH = Math.max(220, Math.round(zone.clientHeight || 360));
-
   const resize = () => {
-    zoneW = Math.max(300, Math.round(zone.clientWidth || window.innerWidth));
-    zoneH = Math.max(220, Math.round(zone.clientHeight || 360));
     const dpr = Math.min(window.devicePixelRatio || 1, window.innerWidth <= 640 ? 1.25 : 1.75);
-    canvas.width = Math.floor(zoneW * dpr);
-    canvas.height = Math.floor(zoneH * dpr);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   };
   resize();
 
-  const isSmall = zoneW <= 640;
-  const baseCount = isSmall ? 22 : 42;
+  const isSmall = window.innerWidth <= 640;
+  const baseCount = isSmall ? 26 : 54;
   const density = Math.max(0.3, Math.min(1.8, Number(fxPrefs.density) || 1));
-  const targetCount = Math.max(8, Math.round(baseCount * density));
+  const targetCount = Math.max(10, Math.round(baseCount * density));
 
   fxParticles = Array.from({ length: targetCount }, () =>
-    createSeasonParticle(theme, zoneW, zoneH, true)
+    createSeasonParticle(theme, window.innerWidth, window.innerHeight, true)
   );
   fxMeteors = [];
-  fxFireworks = [];
 
   const tick = (now) => {
     if (!fxPrefs.enabled || fxActiveTheme !== theme) return;
     fxRafId = requestAnimationFrame(tick);
     if (document.hidden) return;
 
-    const w = zoneW;
-    const h = zoneH;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
     const speed = Math.max(0.4, Math.min(2.2, Number(fxPrefs.speed) || 1));
     const timeSec = now * 0.001;
 
     ctx.clearRect(0, 0, w, h);
 
-    // Mưa sao băng rực rỡ chỉ trong vùng Hero -> Thể loại
+    // Mưa sao băng rực rỡ có đầu sao sáng
     if (theme === "meteor") {
-      if (Math.random() < 0.055 * density * speed && fxMeteors.length < (isSmall ? 3 : 6)) {
+      if (Math.random() < 0.06 * density * speed && fxMeteors.length < (isSmall ? 4 : 8)) {
         const mColors = ["#38bdf8", "#c084fc", "#f472b6", "#fde047"];
         fxMeteors.push({
-          x: Math.random() * w * 1.1,
-          y: -15,
-          len: 70 + Math.random() * 90,
-          vx: -(5.5 + Math.random() * 4.5) * speed,
-          vy: (3.2 + Math.random() * 2.8) * speed,
+          x: Math.random() * w * 1.15,
+          y: -25,
+          len: 95 + Math.random() * 120,
+          vx: -(6.5 + Math.random() * 5.5) * speed,
+          vy: (4.2 + Math.random() * 3.8) * speed,
           life: 1,
           color: mColors[Math.floor(Math.random() * mColors.length)]
         });
@@ -9322,8 +9275,8 @@ function startSeasonCanvas(theme) {
         const m = fxMeteors[i];
         m.x += m.vx;
         m.y += m.vy;
-        m.life -= 0.018 * speed;
-        const grad = ctx.createLinearGradient(m.x, m.y, m.x - m.vx * 14, m.y - m.vy * 14);
+        m.life -= 0.014 * speed;
+        const grad = ctx.createLinearGradient(m.x, m.y, m.x - m.vx * 16, m.y - m.vy * 16);
         grad.addColorStop(0, "#ffffff");
         grad.addColorStop(0.25, m.color);
         grad.addColorStop(1, "transparent");
@@ -9331,51 +9284,51 @@ function startSeasonCanvas(theme) {
         ctx.globalAlpha = Math.max(0, m.life);
         ctx.strokeStyle = grad;
         ctx.shadowColor = m.color;
-        ctx.shadowBlur = 12;
-        ctx.lineWidth = 2.5;
+        ctx.shadowBlur = 14;
+        ctx.lineWidth = 2.8;
         ctx.beginPath();
         ctx.moveTo(m.x, m.y);
         ctx.lineTo(m.x - m.vx * (m.len / 10), m.y - m.vy * (m.len / 10));
         ctx.stroke();
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
-        ctx.arc(m.x, m.y, 2.5, 0, Math.PI * 2);
+        ctx.arc(m.x, m.y, 2.8, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
-        if (m.life <= 0 || m.x < -120 || m.y > h + 60) fxMeteors.splice(i, 1);
+        if (m.life <= 0 || m.x < -140 || m.y > h + 140) fxMeteors.splice(i, 1);
       }
     }
 
-    // Pháo hoa Tết nổ gọn trong vùng Hero -> Thể loại
+    // Pháo hoa Tết bùng nổ rực rỡ trên nền trời
     if (theme === "tet") {
-      if (Math.random() < 0.024 * density && fxFireworks.length < (isSmall ? 2 : 4)) {
+      if (Math.random() < 0.022 * density && fxFireworks.length < (isSmall ? 3 : 5)) {
         const palette = ["#fde047", "#fb7185", "#f97316", "#38bdf8", "#f472b6", "#4ade80"];
         const cx = w * (0.14 + Math.random() * 0.72);
-        const cy = h * (0.18 + Math.random() * 0.45);
+        const cy = h * (0.12 + Math.random() * 0.38);
         const col = palette[Math.floor(Math.random() * palette.length)];
-        const count = isSmall ? 16 : 24;
+        const count = isSmall ? 18 : 28;
         const sparks = Array.from({ length: count }, (_, idx) => {
           const ang = (Math.PI * 2 * idx) / count + (Math.random() - 0.5) * 0.2;
-          const spd = 1.2 + Math.random() * 2.2;
-          return { x: cx, y: cy, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, r: 1.6 + Math.random() * 1.6 };
+          const spd = 1.4 + Math.random() * 2.8;
+          return { x: cx, y: cy, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, r: 1.8 + Math.random() * 1.8 };
         });
         fxFireworks.push({ sparks, life: 1, color: col });
       }
       for (let i = fxFireworks.length - 1; i >= 0; i--) {
         const fw = fxFireworks[i];
-        fw.life -= 0.02 * speed;
+        fw.life -= 0.016 * speed;
         ctx.save();
         ctx.fillStyle = fw.color;
         ctx.shadowColor = fw.color;
-        ctx.shadowBlur = 10;
+        ctx.shadowBlur = 12;
         ctx.globalAlpha = Math.max(0, fw.life);
         for (const sp of fw.sparks) {
           sp.x += sp.vx * speed;
           sp.y += sp.vy * speed;
-          sp.vy += 0.035 * speed;
-          sp.vx *= 0.982;
+          sp.vy += 0.04 * speed;
+          sp.vx *= 0.985;
           ctx.beginPath();
-          ctx.arc(sp.x, sp.y, Math.max(0.4, sp.r * fw.life), 0, Math.PI * 2);
+          ctx.arc(sp.x, sp.y, sp.r * fw.life, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
@@ -9392,10 +9345,10 @@ function startSeasonCanvas(theme) {
       }
       drawSeasonParticle(ctx, p, timeSec);
 
-      if (p.vy > 0 && p.y > h + 20) Object.assign(p, createSeasonParticle(theme, w, h, false));
-      else if (p.vy < 0 && p.y < -28) Object.assign(p, createSeasonParticle(theme, w, h, false));
-      if (p.x > w + 32) p.x = -20;
-      else if (p.x < -32) p.x = w + 20;
+      if (p.vy > 0 && p.y > h + 28) Object.assign(p, createSeasonParticle(theme, w, h, false));
+      else if (p.vy < 0 && p.y < -36) Object.assign(p, createSeasonParticle(theme, w, h, false));
+      if (p.x > w + 40) p.x = -25;
+      else if (p.x < -40) p.x = w + 25;
     }
   };
   fxRafId = requestAnimationFrame(tick);
@@ -9424,10 +9377,13 @@ function updateFxPanelUI() {
   document.querySelectorAll("#fxPresetGrid .fx-preset-card").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.season === (fxPrefs.season || "auto"));
   });
+  document.querySelectorAll("#fxCardSkinGrid .fx-skin-chip").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.skin === (fxPrefs.cardSkin || "season"));
+  });
 
   if ($("fxActiveStatus")) {
     const modeText = fxPrefs.season === "auto" ? `Tự động → ${effMeta.icon} ${effMeta.name}` : `${effMeta.icon} ${effMeta.name}`;
-    $("fxActiveStatus").textContent = fxPrefs.enabled ? `Đang bật: ${modeText}` : "Đã tắt hiệu ứng vùng đầu";
+    $("fxActiveStatus").textContent = fxPrefs.enabled ? `Đang bật: ${modeText}` : "Đã tắt hiệu ứng rơi";
   }
 }
 
@@ -9449,21 +9405,10 @@ function applySeasonalFx() {
 }
 
 function initSeasonalFxSystem() {
-  // Ưu tiên cấu hình chủ đề từ Database (nếu Admin đã lưu), sau đó mới fallback về localStorage/default
-  if (systemThemeRemote && typeof systemThemeRemote === "object") {
-    applyRemoteTheme(systemThemeRemote);
-  } else {
-    loadFxPrefs();
-    applySeasonalFx();
-  }
-
-  $("navFxBtn")?.classList.toggle("hidden", !isAdmin());
+  loadFxPrefs();
+  applySeasonalFx();
 
   const openPanel = () => {
-    if (!isAdmin()) {
-      toast("Chỉ Quản trị viên (Admin) mới có quyền chỉnh chủ đề trang chủ.");
-      return;
-    }
     updateFxPanelUI();
     $("fxPanelModal")?.classList.remove("hidden");
     updateYtBoxVisibility();
@@ -9480,76 +9425,66 @@ function initSeasonalFxSystem() {
   });
 
   $("fxMasterToggle")?.addEventListener("change", (e) => {
-    if (!isAdmin()) return;
     fxPrefs.enabled = e.target.checked;
     saveFxPrefs();
     applySeasonalFx();
   });
   document.querySelectorAll("#fxPresetGrid .fx-preset-card").forEach((btn) => {
     btn.addEventListener("click", () => {
-      if (!isAdmin()) return;
       fxPrefs.season = btn.dataset.season || "auto";
-      fxPrefs.enabled = fxPrefs.season !== "none";
+      if (fxPrefs.season === "none") fxPrefs.enabled = false;
+      else fxPrefs.enabled = true;
       saveFxPrefs();
       applySeasonalFx();
       const m = SEASON_META[getEffectiveSeason()] || SEASON_META.none;
-      toast(fxPrefs.enabled ? `${m.icon} Xem trước: ${m.name} (bấm Lưu để áp dụng mọi máy)` : "Đã tắt hiệu ứng (bấm Lưu để áp dụng mọi máy)");
+      toast(fxPrefs.enabled ? `${m.icon} Đã bật hiệu ứng: ${m.name}` : "Đã tắt hiệu ứng trang chủ");
     });
   });
   $("fxDensityRange")?.addEventListener("input", (e) => {
-    if (!isAdmin()) return;
     fxPrefs.density = Number(e.target.value) || 1;
     saveFxPrefs();
     applySeasonalFx();
   });
   $("fxSpeedRange")?.addEventListener("input", (e) => {
-    if (!isAdmin()) return;
     fxPrefs.speed = Number(e.target.value) || 1;
     saveFxPrefs();
     updateFxPanelUI();
   });
   $("fxThemeTintToggle")?.addEventListener("change", (e) => {
-    if (!isAdmin()) return;
     fxPrefs.themeTint = e.target.checked;
     saveFxPrefs();
     applySeasonalFx();
   });
   $("fxDecorToggle")?.addEventListener("change", (e) => {
-    if (!isAdmin()) return;
     fxPrefs.decor = e.target.checked;
     saveFxPrefs();
     renderSeasonDecor(fxActiveTheme);
   });
   $("fxCardFxToggle")?.addEventListener("change", (e) => {
-    if (!isAdmin()) return;
     fxPrefs.cardFx = e.target.checked;
     saveFxPrefs();
     document.body.classList.toggle("no-card-fx", !fxPrefs.cardFx);
     renderScripts();
-    toast(fxPrefs.cardFx ? "🔥 Đã bật hiệu ứng khung từng ô script" : "Đã tắt hiệu ứng khung script");
+    toast(fxPrefs.cardFx ? "🔥 Đã bật hiệu ứng khung script & trang trí ô" : "Đã tắt hiệu ứng khung script");
   });
-  $("fxSaveDbBtn")?.addEventListener("click", async () => {
-    await saveThemeToFirebase(true);
+  document.querySelectorAll("#fxCardSkinGrid .fx-skin-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      fxPrefs.cardSkin = btn.dataset.skin || "season";
+      if (fxPrefs.cardSkin !== "none") fxPrefs.cardFx = true;
+      saveFxPrefs();
+      document.body.classList.toggle("no-card-fx", !fxPrefs.cardFx);
+      updateFxPanelUI();
+      renderScripts();
+      toast(`✨ Đã đổi hiệu ứng ô script: ${btn.textContent.trim()}`);
+    });
   });
   $("fxResetBtn")?.addEventListener("click", () => {
-    if (!isAdmin()) return;
     fxPrefs = { ...FX_DEFAULTS, season: settings.defaultSeason || "auto" };
     saveFxPrefs();
     applySeasonalFx();
-    toast("↺ Đã đặt lại chủ đề về mặc định");
+    toast("↺ Đã đặt lại hiệu ứng về mặc định");
   });
 
-  if (typeof ResizeObserver !== "undefined" && $("homeFxZone")) {
-    fxZoneObserver = new ResizeObserver(() => {
-      if (fxResizeTimer) clearTimeout(fxResizeTimer);
-      fxResizeTimer = setTimeout(() => {
-        if (fxPrefs.enabled && fxActiveTheme !== "none") {
-          startSeasonCanvas(fxActiveTheme);
-        }
-      }, 180);
-    });
-    fxZoneObserver.observe($("homeFxZone"));
-  }
   window.addEventListener("resize", () => {
     if (fxResizeTimer) clearTimeout(fxResizeTimer);
     fxResizeTimer = setTimeout(() => {
