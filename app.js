@@ -9,7 +9,7 @@ const FIREBASE_CONFIG = {
   memberEmailDomain: "members.predatore.app"
 };
 
-const APP_VERSION = "2.2.1";
+const APP_VERSION = "2.2.2";
 const PAGE_LOADED_AT = Date.now();
 
 const STORAGE = {
@@ -4024,12 +4024,23 @@ function cleanCacheBusterUrl() {
   } catch {}
 }
 
+let memFallbackDeviceId = "";
+
 function getOrCreateDeviceId() {
+  if (/^dev_[a-zA-Z0-9_-]{8,48}$/.test(memFallbackDeviceId)) return memFallbackDeviceId;
   let id = "";
   try {
     id = String(localStorage.getItem(STORAGE.DEVICE_ID) || "").trim();
   } catch {}
-  if (/^dev_[a-zA-Z0-9_-]{8,48}$/.test(id)) return id;
+  if (!/^dev_[a-zA-Z0-9_-]{8,48}$/.test(id)) {
+    try {
+      id = String(sessionStorage.getItem(STORAGE.DEVICE_ID) || "").trim();
+    } catch {}
+  }
+  if (/^dev_[a-zA-Z0-9_-]{8,48}$/.test(id)) {
+    memFallbackDeviceId = id;
+    return id;
+  }
 
   let rand = "";
   try {
@@ -4037,11 +4048,20 @@ function getOrCreateDeviceId() {
     crypto.getRandomValues(arr);
     rand = Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("");
   } catch {
-    rand = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    rand = (Math.random().toString(36).slice(2) + Date.now().toString(36) + "0000000000").replace(/[^a-zA-Z0-9]/g, "");
   }
   id = `dev_${rand.slice(0, 20)}`;
+  memFallbackDeviceId = id;
   try { localStorage.setItem(STORAGE.DEVICE_ID, id); } catch {}
+  try { sessionStorage.setItem(STORAGE.DEVICE_ID, id); } catch {}
   return id;
+}
+
+function ensureMyDeviceId() {
+  if (!/^dev_[a-zA-Z0-9_-]{8,48}$/.test(myDeviceId || "")) {
+    myDeviceId = getOrCreateDeviceId();
+  }
+  return myDeviceId;
 }
 
 function getLocalReloadToken() {
@@ -4054,33 +4074,47 @@ function setLocalReloadToken(tok) {
 
 function detectDeviceMeta() {
   const ua = navigator.userAgent || "";
+  const isIpadDesktopUA = (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   let os = "Khác";
   if (/Android/i.test(ua)) os = "Android";
-  else if (/iPhone|iPad|iPod/i.test(ua)) os = "iOS";
+  else if (/iPhone|iPad|iPod/i.test(ua) || isIpadDesktopUA) os = "iOS";
   else if (/Windows NT/i.test(ua)) os = "Windows";
   else if (/Mac OS X/i.test(ua)) os = "macOS";
   else if (/CrOS/i.test(ua)) os = "ChromeOS";
   else if (/Linux/i.test(ua)) os = "Linux";
 
   let browser = "Trình duyệt";
-  if (/Edg\//i.test(ua)) browser = "Edge";
+  if (/Zalo/i.test(ua)) browser = "Zalo";
+  else if (/FBAN|FBAV|Messenger/i.test(ua)) browser = "Facebook/Messenger";
+  else if (/Edg\/|EdgiOS|EdgA/i.test(ua)) browser = "Edge";
   else if (/coc_coc_browser/i.test(ua)) browser = "Cốc Cốc";
-  else if (/OPR\/|Opera/i.test(ua)) browser = "Opera";
-  else if (/Firefox\//i.test(ua)) browser = "Firefox";
-  else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = "Chrome";
+  else if (/OPR\/|Opera|OPiOS/i.test(ua)) browser = "Opera";
+  else if (/Firefox\/|FxiOS/i.test(ua)) browser = "Firefox";
+  else if (/CriOS/i.test(ua) || (/Chrome\//i.test(ua) && !/Chromium/i.test(ua))) browser = "Chrome";
   else if (/Safari\//i.test(ua)) browser = "Safari";
 
-  let deviceType = "Desktop";
-  if (/iPad|Tablet/i.test(ua)) deviceType = "Tablet";
-  else if (/Mobile|Android|iPhone|iPod/i.test(ua)) deviceType = "Mobile";
+  const isCoarsePointer = Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  const vw = window.innerWidth || window.screen?.width || 0;
+  const vh = window.innerHeight || window.screen?.height || 0;
+  const sw = window.screen?.width || vw;
+  const sh = window.screen?.height || vh;
 
-  const w = window.screen?.width || window.innerWidth || 0;
-  const h = window.screen?.height || window.innerHeight || 0;
+  let deviceType = "Desktop";
+  if (/iPad|Tablet/i.test(ua) || isIpadDesktopUA) deviceType = "Tablet";
+  else if (/Mobile|Android|iPhone|iPod/i.test(ua) || (isCoarsePointer && Math.min(sw, sh) <= 900)) deviceType = "Mobile";
+
+  const category = (deviceType === "Mobile" || deviceType === "Tablet") ? "mobile" : "desktop";
+  const categoryLabel = deviceType === "Tablet" ? "Máy tính bảng" : category === "mobile" ? "Điện thoại" : "Máy tính";
+  const icon = category === "mobile" ? "📱" : "💻";
+
   return {
     os,
     browser,
     deviceType,
-    screen: `${w}x${h}`,
+    category,
+    categoryLabel,
+    icon,
+    screen: `${vw}×${vh}`,
     label: `${os} • ${browser}`
   };
 }
@@ -5841,8 +5875,8 @@ function bindNewFeatureEvents() {
 
 
 /* =====================================================================
-   TÍNH NĂNG NGHE NHẠC CHUNG, HIỆU ỨNG GHÉP ĐÔI (6 SỐ / CÙNG WI-FI),
-   PHÒNG VOICE CHAT (WEBRTC) & CHAT TIN NHẮN TRONG PHÒNG
+   TÍNH NĂNG NGHE NHẠC CHUNG, PHÂN LOẠI ĐIỆN THOẠI / MÁY TÍNH,
+   GHÉP ĐÔI (6 SỐ / CÙNG WI-FI), VOICE CHAT (WEBRTC) & CHAT PHÒNG
    ===================================================================== */
 
 const TG_ICE_SERVERS = [
@@ -5863,9 +5897,13 @@ let tgUiClockTimer = null;
 let tgApplyingSync = false;
 let tgLastAppliedSig = "";
 let tgUnreadCount = 0;
+let tgMobileChatUnread = 0;
 let tgLastChatId = "";
 let tgWifiHash = null;
 let tgWifiPeers = [];
+let tgWifiFilter = "all"; // "all" | "mobile" | "desktop"
+let tgMobileLobbyTab = "code"; // "code" | "wifi"
+let tgMobileRoomTab = "voice"; // "voice" | "chat"
 let tgPendingInvite = null;
 let tgHandledInviteIds = new Set();
 
@@ -5875,26 +5913,125 @@ let tgMicMuted = false;
 let tgDeafened = false;
 let tgVoiceVolume = 0.9;
 let tgLocalStream = null;
-let tgPeerConns = new Map();       // peerId -> RTCPeerConnection
-let tgRemoteAudios = new Map();    // peerId -> HTMLAudioElement
-let tgSpeakingMap = new Map();     // peerId -> boolean
+let tgPeerConns = new Map();
+let tgRemoteAudios = new Map();
+let tgSpeakingMap = new Map();
 let tgProcessedSignals = new Set();
 let tgVoiceSignalPollTimer = null;
-let tgLocalAnalyserTimer = null;
 let tgAudioCtxForMeter = null;
 
 function tgMyDisplayName() {
+  ensureMyDeviceId();
   if (session?.username) return `@${session.username}`;
   const shortId = (myDeviceId || "dev_guest").slice(-4).toUpperCase();
   return `Khách-${shortId}`;
 }
 
-function tgMyDeviceLabel() {
+function tgGetMyDeviceProfile() {
   try {
-    const info = typeof detectDeviceSummary === "function" ? detectDeviceSummary() : null;
-    if (info) return `${info.os} • ${info.browser}`;
+    const meta = detectDeviceMeta();
+    if (meta) return meta;
   } catch {}
-  return "Trình duyệt Web";
+  return {
+    os: "Web",
+    browser: "Trình duyệt",
+    deviceType: "Desktop",
+    category: "desktop",
+    categoryLabel: "Máy tính",
+    icon: "💻",
+    screen: `${window.innerWidth || 0}×${window.innerHeight || 0}`,
+    label: "Trình duyệt Web"
+  };
+}
+
+function tgMyDeviceLabel() {
+  return tgGetMyDeviceProfile().label;
+}
+
+function tgInferDeviceCategory(item) {
+  if (!item) return "desktop";
+  if (item.deviceCategory === "mobile" || item.deviceCategory === "desktop") return item.deviceCategory;
+  const txt = `${item.device || ""} ${item.deviceType || ""}`.toLowerCase();
+  if (/(ios|android|mobile|iphone|ipad|tablet|điện thoại|máy tính bảng)/.test(txt)) return "mobile";
+  return "desktop";
+}
+
+function tgDeviceCategoryTagHtml(category) {
+  const isMob = category === "mobile";
+  return `<span class="wifi-dev-type-tag ${isMob ? "is-mobile" : "is-desktop"}">${isMob ? "📱 ĐIỆN THOẠI" : "💻 MÁY TÍNH"}</span>`;
+}
+
+function tgFormatDevicePolicy(policy) {
+  if (policy === "mobile") return "📱 Chỉ Điện thoại";
+  if (policy === "desktop") return "💻 Chỉ Máy tính";
+  return "🌐 Mọi thiết bị";
+}
+
+function tgDescribeDbError(err, fallbackMsg) {
+  const status = Number(err?.status || 0);
+  const raw = String(err?.message || "").trim();
+  if (status === 401 || status === 403 || /permission denied/i.test(raw)) {
+    return "Firebase từ chối quyền ghi (Permission denied). Hãy chắc chắn bạn đã dán database.rules.json mới và bấm Publish!";
+  }
+  if (/abort|timeout/i.test(raw)) {
+    return "Kết nối tới Database bị quá thời gian chờ. Kiểm tra lại Wi-Fi/4G và thử lại.";
+  }
+  if (/failed to fetch|networkerror|load failed/i.test(raw)) {
+    return "Trình duyệt không thể kết nối tới Firebase (mạng yếu, VPN hoặc trình chặn nội dung đang chặn).";
+  }
+  return raw ? `${fallbackMsg} (${raw})` : fallbackMsg;
+}
+
+function renderMyDeviceStrip(dbState = "ready", dbLabel = "") {
+  const prof = tgGetMyDeviceProfile();
+  const badge = $("tgMyDeviceBadge");
+  const spec = $("tgMyDeviceSpec");
+  const dbEl = $("tgDbReadyBadge");
+  if (badge) {
+    badge.textContent = `${prof.icon} ${prof.categoryLabel}`;
+    badge.className = `tg-device-badge ${prof.category === "mobile" ? "is-mobile" : "is-desktop"}`;
+  }
+  if (spec) {
+    spec.textContent = `${prof.os} • ${prof.browser} (${prof.screen})`;
+  }
+  if (dbEl) {
+    dbEl.className = `tg-db-pill ${dbState === "error" ? "error" : "ready"}`;
+    dbEl.textContent = dbLabel || (dbState === "error" ? "● Lỗi kết nối DB" : "● Sẵn sàng kết nối DB");
+  }
+}
+
+function switchTogetherLobbyTab(tab) {
+  tgMobileLobbyTab = tab === "wifi" ? "wifi" : "code";
+  const wrap = $("tgLobbyWrap");
+  if (wrap) wrap.dataset.mobileLobby = tgMobileLobbyTab;
+  $("tgMobLobbyCodeTab")?.classList.toggle("active", tgMobileLobbyTab === "code");
+  $("tgMobLobbyWifiTab")?.classList.toggle("active", tgMobileLobbyTab === "wifi");
+  if (tgMobileLobbyTab === "wifi") {
+    scanSameWifiDevices();
+  }
+}
+
+function switchTogetherRoomTab(tab) {
+  tgMobileRoomTab = tab === "chat" ? "chat" : "voice";
+  const view = $("tgRoomView");
+  if (view) view.dataset.mobileRoom = tgMobileRoomTab;
+  $("tgMobRoomVoiceTab")?.classList.toggle("active", tgMobileRoomTab === "voice");
+  $("tgMobRoomChatTab")?.classList.toggle("active", tgMobileRoomTab === "chat");
+  if (tgMobileRoomTab === "chat") {
+    tgMobileChatUnread = 0;
+    updateMobileRoomChatBadge();
+    const box = $("tgChatMessages");
+    if (box) {
+      requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+    }
+  }
+}
+
+function updateMobileRoomChatBadge() {
+  const b = $("tgMobChatBadge");
+  if (!b) return;
+  b.textContent = String(tgMobileChatUnread);
+  b.classList.toggle("hidden", tgMobileChatUnread <= 0);
 }
 
 function tgIsHost() {
@@ -5961,17 +6098,19 @@ function playPairingSuccessSound() {
   } catch {}
 }
 
-function playPairingAnimation({ modeLabel = "GHÉP ĐÔI THÀNH CÔNG", rightLabel = "Phòng", title = "Đã ghép đôi vào phòng nghe chung!", sub = "Đồng bộ âm thanh & mở kênh Voice Chat" } = {}) {
+function playPairingAnimation({ modeLabel = "GHÉP ĐÔI THÀNH CÔNG", rightLabel = "Phòng", rightIcon = "🎵", title = "Đã ghép đôi vào phòng nghe chung!", sub = "Đồng bộ âm thanh & mở kênh Voice Chat" } = {}) {
   return new Promise((resolve) => {
     const ov = $("pairingFxOverlay");
     if (!ov) return resolve();
-    $("pfLeftLabel").textContent = tgMyDisplayName();
-    $("pfRightLabel").textContent = rightLabel;
-    $("pfModePill").textContent = modeLabel;
-    $("pfTitle").textContent = title;
-    $("pfSub").textContent = sub;
+    const prof = tgGetMyDeviceProfile();
+    if ($("pfLeftIcon")) $("pfLeftIcon").textContent = prof.icon;
+    if ($("pfRightIcon")) $("pfRightIcon").textContent = rightIcon || "🎵";
+    if ($("pfLeftLabel")) $("pfLeftLabel").textContent = `${tgMyDisplayName()}`;
+    if ($("pfRightLabel")) $("pfRightLabel").textContent = rightLabel;
+    if ($("pfModePill")) $("pfModePill").textContent = modeLabel;
+    if ($("pfTitle")) $("pfTitle").textContent = title;
+    if ($("pfSub")) $("pfSub").textContent = sub;
 
-    // Reset animations cleanly
     ov.classList.remove("hidden");
     ov.querySelectorAll(".p-orb, .p-beam, .pairing-shockwave").forEach((el) => {
       el.style.animation = "none";
@@ -5989,11 +6128,12 @@ function playPairingAnimation({ modeLabel = "GHÉP ĐÔI THÀNH CÔNG", rightLab
 /* ---------- Quét thiết bị cùng mạng Wi-Fi (Hash SHA-256 an toàn, không lưu IP thô) ---------- */
 async function sha256Hex(str) {
   if (window.crypto?.subtle) {
-    const data = new TextEncoder().encode(str);
-    const buf = await crypto.subtle.digest("SHA-256", data);
-    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    try {
+      const data = new TextEncoder().encode(str);
+      const buf = await crypto.subtle.digest("SHA-256", data);
+      return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    } catch {}
   }
-  // Fallback FNV-1a hex (32 chars)
   let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
   for (let i = 0; i < str.length; i++) {
     h1 ^= str.charCodeAt(i);
@@ -6004,23 +6144,45 @@ async function sha256Hex(str) {
   return ((h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0") + "00000000").slice(0, 24);
 }
 
-async function detectSameWifiHash() {
-  if (tgWifiHash) return tgWifiHash;
+async function tgFetchWithShortTimeout(url, ms = 4200) {
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
+  try {
+    return await fetch(url, { cache: "no-store", signal: ctrl?.signal });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function detectSameWifiHash(forceRetry = false) {
+  if (tgWifiHash && !forceRetry) return tgWifiHash;
   const providers = [
     async () => {
-      const r = await fetch("https://api.ipify.org?format=json", { cache: "no-store" });
+      const r = await tgFetchWithShortTimeout("https://api.ipify.org?format=json");
       if (!r.ok) throw new Error();
       const d = await r.json();
       return d.ip;
     },
     async () => {
-      const r = await fetch("https://api64.ipify.org?format=json", { cache: "no-store" });
+      const r = await tgFetchWithShortTimeout("https://api4.ipify.org?format=json");
       if (!r.ok) throw new Error();
       const d = await r.json();
       return d.ip;
     },
     async () => {
-      const r = await fetch("https://www.cloudflare.com/cdn-cgi/trace", { cache: "no-store" });
+      const r = await tgFetchWithShortTimeout("https://api.seeip.org/jsonip");
+      if (!r.ok) throw new Error();
+      const d = await r.json();
+      return d.ip;
+    },
+    async () => {
+      const r = await tgFetchWithShortTimeout("https://ipwho.is/");
+      if (!r.ok) throw new Error();
+      const d = await r.json();
+      return d.ip;
+    },
+    async () => {
+      const r = await tgFetchWithShortTimeout("https://www.cloudflare.com/cdn-cgi/trace");
       if (!r.ok) throw new Error();
       const txt = await r.text();
       const m = txt.match(/ip=([^\s]+)/);
@@ -6030,7 +6192,7 @@ async function detectSameWifiHash() {
   for (const fn of providers) {
     try {
       const ip = await fn();
-      if (ip && typeof ip === "string" && ip.length >= 6) {
+      if (ip && typeof ip === "string" && ip.trim().length >= 6) {
         const full = await sha256Hex(`pedatore_wifi_v2::${ip.trim()}`);
         tgWifiHash = full.slice(0, 32);
         return tgWifiHash;
@@ -6040,20 +6202,33 @@ async function detectSameWifiHash() {
   return null;
 }
 
-async function publishWifiPresence() {
+async function publishWifiPresence(forceRetry = false) {
+  ensureMyDeviceId();
   if (!myDeviceId) return;
-  const hash = await detectSameWifiHash();
+  const hash = await detectSameWifiHash(forceRetry);
   if (!hash) {
-    if ($("tgWifiStatusText")) $("tgWifiStatusText").textContent = "Không nhận diện được mạng Wi-Fi (trình chặn quảng cáo có thể đã chặn). Bạn vẫn ghép được bằng mã 6 số!";
+    const prof = tgGetMyDeviceProfile();
+    if ($("tgWifiStatusText")) {
+      $("tgWifiStatusText").textContent = prof.os === "iOS"
+        ? "Safari đang bật Ẩn địa chỉ IP / Chuyển tiếp bảo mật nên không lấy được tín hiệu Wi-Fi."
+        : "Không nhận diện được mạng Wi-Fi (trình chặn quảng cáo/VPN có thể đã chặn).";
+    }
+    if ($("tgWifiHashBadge")) {
+      $("tgWifiHashBadge").textContent = "Mẹo: Bạn vẫn ghép đôi bình thường bằng Mã 6 chữ số (không bị ảnh hưởng)!";
+    }
     return;
   }
   if ($("tgWifiHashBadge")) {
     $("tgWifiHashBadge").textContent = `Mã mạng Wi-Fi: #${hash.slice(0, 8).toUpperCase()} • Tự động cập nhật thiết bị cùng mạng`;
   }
+  const prof = tgGetMyDeviceProfile();
   const entry = {
     deviceId: myDeviceId,
     name: tgMyDisplayName(),
-    device: tgMyDeviceLabel(),
+    device: prof.label,
+    deviceCategory: prof.category,
+    deviceType: prof.deviceType,
+    deviceIcon: prof.icon,
     roomCode: tgRoomCode || "",
     lastSeen: Date.now(),
     online: true
@@ -6063,17 +6238,21 @@ async function publishWifiPresence() {
       method: "PUT",
       body: entry
     }, false);
-  } catch {}
+    renderMyDeviceStrip("ready", "● Đã kết nối Database");
+  } catch (err) {
+    renderMyDeviceStrip("error", "● Lỗi ghi Wi-Fi DB");
+  }
 }
 
-async function scanSameWifiDevices() {
-  const hash = await detectSameWifiHash();
+async function scanSameWifiDevices(forceRetry = false) {
+  ensureMyDeviceId();
+  const hash = await detectSameWifiHash(forceRetry);
   if (!hash) {
     renderWifiDevicesUI();
     return;
   }
   try {
-    await publishWifiPresence();
+    await publishWifiPresence(false);
     const raw = await fbDbRequest(`wifi_radar/${hash}`, {}, false);
     const now = Date.now();
     const list = [];
@@ -6082,9 +6261,13 @@ async function scanSameWifiDevices() {
         if (!d || !d.deviceId || d.deviceId === myDeviceId) return;
         if (d.online === false) return;
         if (now - Number(d.lastSeen || 0) > 65000) return;
-        list.push(d);
+        list.push({
+          ...d,
+          deviceCategory: tgInferDeviceCategory(d)
+        });
       });
     }
+    list.sort((a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0));
     tgWifiPeers = list;
     renderWifiDevicesUI();
   } catch {}
@@ -6096,21 +6279,42 @@ function renderWifiDevicesUI() {
   const blipsEl = $("tgRadarBlips");
   const quickEl = $("tgRoomWifiQuick");
 
+  const mobilePeers = tgWifiPeers.filter((p) => tgInferDeviceCategory(p) === "mobile");
+  const desktopPeers = tgWifiPeers.filter((p) => tgInferDeviceCategory(p) === "desktop");
+
+  if ($("tgCntAll")) $("tgCntAll").textContent = String(tgWifiPeers.length);
+  if ($("tgCntMobile")) $("tgCntMobile").textContent = String(mobilePeers.length);
+  if ($("tgCntDesktop")) $("tgCntDesktop").textContent = String(desktopPeers.length);
+  if ($("tgLobbyWifiCount")) {
+    $("tgLobbyWifiCount").textContent = String(tgWifiPeers.length);
+    $("tgLobbyWifiCount").classList.toggle("hidden", tgWifiPeers.length <= 0);
+  }
+
+  const filtered = tgWifiFilter === "mobile"
+    ? mobilePeers
+    : tgWifiFilter === "desktop"
+      ? desktopPeers
+      : tgWifiPeers;
+
   if (blipsEl) {
-    blipsEl.innerHTML = tgWifiPeers.slice(0, 6).map((p, idx) => {
+    blipsEl.innerHTML = filtered.slice(0, 6).map((p, idx) => {
+      const cat = tgInferDeviceCategory(p);
       const angle = (idx * 67 + 28) * (Math.PI / 180);
       const radius = 20 + (idx % 3) * 10;
       const x = 41 + Math.cos(angle) * radius;
       const y = 41 + Math.sin(angle) * radius;
-      return `<span class="radar-blip" style="left:${x.toFixed(0)}px;top:${y.toFixed(0)}px" title="${esc(p.name)}"></span>`;
+      return `<span class="radar-blip ${cat === "mobile" ? "is-mobile" : "is-desktop"}" style="left:${x.toFixed(0)}px;top:${y.toFixed(0)}px" title="${esc(p.name)} (${cat === "mobile" ? "Điện thoại" : "Máy tính"})"></span>`;
     }).join("");
   }
 
   if (statusEl) {
     if (!tgWifiHash) {
-      statusEl.textContent = "Chưa lấy được tín hiệu Wi-Fi (hãy thử tắt chặn IP hoặc dùng mã 6 số)";
+      const prof = tgGetMyDeviceProfile();
+      statusEl.textContent = prof.os === "iOS"
+        ? "Safari đang ẩn IP Wi-Fi — chạm aA để tắt hoặc dùng Mã 6 số!"
+        : "Chưa lấy được tín hiệu Wi-Fi — thử tắt chặn quảng cáo hoặc dùng Mã 6 số";
     } else if (tgWifiPeers.length) {
-      statusEl.textContent = `Phát hiện ${tgWifiPeers.length} thiết bị đang mở web trong cùng mạng Wi-Fi!`;
+      statusEl.textContent = `Phát hiện ${tgWifiPeers.length} thiết bị cùng Wi-Fi (${mobilePeers.length} Điện thoại • ${desktopPeers.length} Máy tính)`;
     } else {
       statusEl.textContent = "Đang quét cùng mạng Wi-Fi • Chưa thấy thiết bị khác mở web";
     }
@@ -6118,21 +6322,25 @@ function renderWifiDevicesUI() {
 
   if (listEl) {
     if (!tgWifiPeers.length) {
-      listEl.innerHTML = `<div class="muted small center" style="padding:18px 8px;">Mở trang web này trên máy khác trong cùng mạng Wi-Fi để thấy họ xuất hiện ngay trên Radar!</div>`;
+      listEl.innerHTML = `<div class="muted small center" style="padding:18px 8px;">Mở trang web này trên Điện thoại hoặc Máy tính khác trong cùng mạng Wi-Fi để thấy họ xuất hiện ngay trên Radar!</div>`;
+    } else if (!filtered.length) {
+      listEl.innerHTML = `<div class="muted small center" style="padding:18px 8px;">Chưa có ${tgWifiFilter === "mobile" ? "📱 Điện thoại" : "💻 Máy tính"} nào khác trong cùng mạng Wi-Fi. Thử chuyển sang tab "Tất cả".</div>`;
     } else {
-      listEl.innerHTML = tgWifiPeers.map((p) => {
+      listEl.innerHTML = filtered.map((p) => {
+        const cat = tgInferDeviceCategory(p);
+        const icon = cat === "mobile" ? "📱" : "💻";
         const hasRoom = p.roomCode && /^\d{6}$/.test(p.roomCode);
         return `
           <div class="wifi-dev-card">
             <div class="wifi-dev-info">
               <span class="presence-dot online"></span>
               <div style="min-width:0;">
-                <div class="wifi-dev-name">${esc(p.name || "Thiết bị cùng Wi-Fi")}</div>
-                <div class="muted small">${esc(p.device || "Web")}${hasRoom ? ` • Đang ở phòng #${esc(p.roomCode)}` : " • Đang xem web"}</div>
+                <div class="wifi-dev-name">${tgDeviceCategoryTagHtml(cat)}${esc(p.name || "Thiết bị cùng Wi-Fi")}</div>
+                <div class="muted small">${esc(p.device || "Web")}${hasRoom ? ` • Phòng #${esc(p.roomCode)}` : " • Đang xem web"}</div>
               </div>
             </div>
             ${hasRoom
-              ? `<button class="btn btn-xs btn-primary" data-wifi-join="${esc(p.roomCode)}" data-wifi-name="${esc(p.name)}" type="button">🔗 Vào phòng</button>`
+              ? `<button class="btn btn-xs btn-primary" data-wifi-join="${esc(p.roomCode)}" data-wifi-name="${esc(p.name)}" data-wifi-icon="${icon}" type="button">🔗 Vào phòng</button>`
               : `<button class="btn btn-xs btn-primary" data-wifi-pair="${esc(p.deviceId)}" data-wifi-name="${esc(p.name)}" type="button">⚡ Ghép đôi</button>`
             }
           </div>`;
@@ -6145,22 +6353,26 @@ function renderWifiDevicesUI() {
     if (!inviteable.length) {
       quickEl.innerHTML = `<span class="muted small">Không có thiết bị khác ngoài phòng trên cùng Wi-Fi.</span>`;
     } else {
-      quickEl.innerHTML = inviteable.map((p) => `
-        <button class="btn btn-xs btn-ghost" data-wifi-pair="${esc(p.deviceId)}" data-wifi-name="${esc(p.name)}" type="button">
-          ⚡ Mời ${esc(p.name)}
-        </button>
-      `).join("");
+      quickEl.innerHTML = inviteable.map((p) => {
+        const icon = tgInferDeviceCategory(p) === "mobile" ? "📱" : "💻";
+        return `
+          <button class="btn btn-xs btn-ghost" data-wifi-pair="${esc(p.deviceId)}" data-wifi-name="${esc(p.name)}" type="button">
+            ${icon} Mời ${esc(p.name)}
+          </button>`;
+      }).join("");
     }
   }
 }
 
 async function sendWifiPairInvite(targetDeviceId, targetName = "bạn bè") {
+  ensureMyDeviceId();
   try {
     let code = tgRoomCode;
     if (!code) {
       code = await createTogetherRoom(false);
     }
     if (!code) return;
+    const prof = tgGetMyDeviceProfile();
     const invId = `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     await fbDbRequest(`wifi_invites/${encodeURIComponent(targetDeviceId)}`, {
       method: "PUT",
@@ -6168,18 +6380,21 @@ async function sendWifiPairInvite(targetDeviceId, targetName = "bạn bè") {
         id: invId,
         fromDeviceId: myDeviceId,
         fromName: tgMyDisplayName(),
-        fromDevice: tgMyDeviceLabel(),
+        fromDevice: `${prof.icon} ${prof.categoryLabel} (${prof.label})`,
+        fromCategory: prof.category,
+        fromIcon: prof.icon,
         roomCode: code,
         createdAt: Date.now()
       }
     }, false);
     toast(`📡 Đã gửi lời mời ghép đôi Wi-Fi tới ${targetName} (Phòng #${code})!`);
-  } catch {
-    toast("Không gửi được lời mời Wi-Fi — hãy kiểm tra Database Rules đã mở wifi_invites chưa.");
+  } catch (err) {
+    toast(tgDescribeDbError(err, "Không gửi được lời mời Wi-Fi"));
   }
 }
 
 async function checkIncomingWifiInvites() {
+  ensureMyDeviceId();
   if (!myDeviceId) return;
   try {
     const inv = await fbDbRequest(`wifi_invites/${encodeURIComponent(myDeviceId)}`, {}, false);
@@ -6194,7 +6409,7 @@ async function checkIncomingWifiInvites() {
     tgHandledInviteIds.add(inv.id);
     if ($("wifiInvTitle")) $("wifiInvTitle").textContent = `${inv.fromName || "Ai đó"} mời bạn nghe nhạc chung!`;
     if ($("wifiInvDesc")) {
-      $("wifiInvDesc").textContent = `Thiết bị cùng mạng Wi-Fi (${inv.fromDevice || "Web"}) muốn ghép đôi vào phòng #${inv.roomCode} cùng bạn (có Voice Chat & Chat tin nhắn).`;
+      $("wifiInvDesc").textContent = `${inv.fromDevice || "Thiết bị cùng Wi-Fi"} muốn ghép đôi vào phòng #${inv.roomCode} cùng bạn (có Voice Chat & Chat tin nhắn).`;
     }
     $("wifiInviteModal")?.classList.remove("hidden");
     playOfficialNoticeSound("event");
@@ -6214,8 +6429,13 @@ function generate6DigitCode() {
 }
 
 async function createTogetherRoom(withAnim = true) {
-  if (!myDeviceId) ensureMyDeviceId();
+  ensureMyDeviceId();
+  const errEl = $("tgLobbyError");
+  if (errEl) errEl.classList.add("hidden");
+
   const code = generate6DigitCode();
+  const prof = tgGetMyDeviceProfile();
+  const selectedPolicy = $("tgRoomDevicePolicy")?.value || "all";
   const curTrack = queue[queueIndex] || null;
   const nowTrackPayload = curTrack ? {
     id: curTrack.id,
@@ -6229,6 +6449,8 @@ async function createTogetherRoom(withAnim = true) {
     code,
     hostId: myDeviceId,
     hostName: tgMyDisplayName(),
+    hostCategory: prof.category,
+    devicePolicy: selectedPolicy,
     allowGuestControl: true,
     createdAt: { ".sv": "timestamp" },
     playback: {
@@ -6244,7 +6466,9 @@ async function createTogetherRoom(withAnim = true) {
       [myDeviceId]: {
         deviceId: myDeviceId,
         name: tgMyDisplayName(),
-        device: tgMyDeviceLabel(),
+        device: prof.label,
+        deviceCategory: prof.category,
+        deviceIcon: prof.icon,
         inVoice: false,
         muted: false,
         lastSeen: Date.now()
@@ -6254,24 +6478,33 @@ async function createTogetherRoom(withAnim = true) {
 
   try {
     await fbDbRequest(`listen_rooms/${code}`, { method: "PUT", body: roomInit }, false);
+    renderMyDeviceStrip("ready", "● Đã kết nối phòng");
     if (withAnim) {
       await playPairingAnimation({
-        modeLabel: "TẠO PHÒNG 6 SỐ",
+        modeLabel: `TẠO PHÒNG 6 SỐ • ${tgFormatDevicePolicy(selectedPolicy).toUpperCase()}`,
         rightLabel: `#${code}`,
+        rightIcon: selectedPolicy === "mobile" ? "📱" : selectedPolicy === "desktop" ? "💻" : "🎵",
         title: `Phòng #${code} đã sẵn sàng!`,
         sub: "Chia sẻ mã 6 số hoặc mời thiết bị cùng Wi-Fi để nghe chung"
       });
     }
     await enterTogetherRoom(code, true);
-    await postRoomSystemMessage(`🎉 ${tgMyDisplayName()} đã tạo phòng nghe nhạc chung #${code}.`);
+    await postRoomSystemMessage(`🎉 ${prof.icon} ${tgMyDisplayName()} (${prof.categoryLabel}) đã tạo phòng #${code} (${tgFormatDevicePolicy(selectedPolicy)}).`);
     return code;
-  } catch {
-    toast("Không tạo được phòng — hãy đảm bảo bạn đã Publish Database Rules mới!");
+  } catch (err) {
+    renderMyDeviceStrip("error", "● Lỗi kết nối DB");
+    const msg = tgDescribeDbError(err, "Không tạo được phòng");
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.remove("hidden");
+    }
+    toast(msg);
     return null;
   }
 }
 
-async function joinTogetherRoomByCode(rawCode, pairSource = "MÃ 6 CHỮ SỐ", rightLabel = "") {
+async function joinTogetherRoomByCode(rawCode, pairSource = "MÃ 6 CHỮ SỐ", rightLabel = "", rightIcon = "🎵") {
+  ensureMyDeviceId();
   const code = String(rawCode || "").replace(/\D/g, "").slice(0, 6);
   const errEl = $("tgLobbyError");
   if (errEl) errEl.classList.add("hidden");
@@ -6282,6 +6515,7 @@ async function joinTogetherRoomByCode(rawCode, pairSource = "MÃ 6 CHỮ SỐ", 
     }
     return false;
   }
+  const prof = tgGetMyDeviceProfile();
   try {
     const existing = await fbDbRequest(`listen_rooms/${code}`, {}, false);
     if (!existing || !existing.hostId) {
@@ -6289,6 +6523,20 @@ async function joinTogetherRoomByCode(rawCode, pairSource = "MÃ 6 CHỮ SỐ", 
         errEl.textContent = `Không tìm thấy phòng #${code}. Kiểm tra lại mã 6 số hoặc tạo phòng mới.`;
         errEl.classList.remove("hidden");
       }
+      return false;
+    }
+
+    const policy = existing.devicePolicy || "all";
+    if (policy === "mobile" && prof.category !== "mobile") {
+      const m = `Phòng #${code} đang đặt chế độ 📱 Chỉ ghép Điện thoại — thiết bị hiện tại của bạn là 💻 Máy tính.`;
+      if (errEl) { errEl.textContent = m; errEl.classList.remove("hidden"); }
+      toast(m);
+      return false;
+    }
+    if (policy === "desktop" && prof.category !== "desktop") {
+      const m = `Phòng #${code} đang đặt chế độ 💻 Chỉ ghép Máy tính — thiết bị hiện tại của bạn là 📱 Điện thoại.`;
+      if (errEl) { errEl.textContent = m; errEl.classList.remove("hidden"); }
+      toast(m);
       return false;
     }
 
@@ -6301,28 +6549,35 @@ async function joinTogetherRoomByCode(rawCode, pairSource = "MÃ 6 CHỮ SỐ", 
       body: {
         deviceId: myDeviceId,
         name: tgMyDisplayName(),
-        device: tgMyDeviceLabel(),
+        device: prof.label,
+        deviceCategory: prof.category,
+        deviceIcon: prof.icon,
         inVoice: false,
         muted: false,
         lastSeen: Date.now()
       }
     }, false);
+    renderMyDeviceStrip("ready", "● Đã kết nối phòng");
 
     await playPairingAnimation({
       modeLabel: `GHÉP ĐÔI • ${pairSource}`,
       rightLabel: rightLabel || `#${code}`,
+      rightIcon: rightIcon || (existing.hostCategory === "mobile" ? "📱" : existing.hostCategory === "desktop" ? "💻" : "🎵"),
       title: `Đã ghép đôi vào phòng #${code}!`,
-      sub: "Đang đồng bộ bài hát hiện tại & kết nối phòng chat"
+      sub: `${prof.icon} ${prof.categoryLabel} đã đồng bộ nhạc & kết nối phòng chat`
     });
 
     await enterTogetherRoom(code, false);
-    await postRoomSystemMessage(`🎧 ${tgMyDisplayName()} đã ghép đôi vào phòng.`);
+    await postRoomSystemMessage(`🎧 ${prof.icon} ${tgMyDisplayName()} (${prof.categoryLabel}) đã ghép đôi vào phòng.`);
     return true;
-  } catch {
+  } catch (err) {
+    renderMyDeviceStrip("error", "● Lỗi kết nối DB");
+    const msg = tgDescribeDbError(err, "Lỗi kết nối phòng");
     if (errEl) {
-      errEl.textContent = "Lỗi kết nối phòng — kiểm tra lại mạng hoặc Database Rules.";
+      errEl.textContent = msg;
       errEl.classList.remove("hidden");
     }
+    toast(msg);
     return false;
   }
 }
@@ -6330,17 +6585,19 @@ async function joinTogetherRoomByCode(rawCode, pairSource = "MÃ 6 CHỮ SỐ", 
 async function enterTogetherRoom(code, isCreator = false) {
   tgRoomCode = code;
   tgUnreadCount = 0;
+  tgMobileChatUnread = 0;
   tgLastAppliedSig = "";
   tgProcessedSignals.clear();
 
-  $("tgLobbyView")?.classList.add("hidden");
+  $("tgLobbyWrap")?.classList.add("hidden");
   $("tgRoomView")?.classList.remove("hidden");
+  switchTogetherRoomTab("voice");
   $("tgRoomCodeText").textContent = code;
   $("tgPillCode").textContent = code;
   $("navTogetherBtn")?.classList.add("in-room");
   $("mwTogetherBtn")?.classList.add("active-room");
 
-  await publishWifiPresence();
+  publishWifiPresence();
   await fetchAndApplyRoomSnapshot(true);
   startTogetherRoomListeners();
   updateTogetherBadges();
@@ -6361,17 +6618,19 @@ async function leaveTogetherRoom(silent = false) {
   tgRoomCode = null;
   tgRoomData = null;
   tgUnreadCount = 0;
+  tgMobileChatUnread = 0;
   tgLastChatId = "";
   tgLastAppliedSig = "";
 
   $("tgRoomView")?.classList.add("hidden");
-  $("tgLobbyView")?.classList.remove("hidden");
+  $("tgLobbyWrap")?.classList.remove("hidden");
   $("togetherMiniPill")?.classList.add("hidden");
   $("navTogetherBtn")?.classList.remove("in-room");
   $("mwTogetherBtn")?.classList.remove("active-room");
 
-  await publishWifiPresence();
+  publishWifiPresence();
   updateTogetherBadges();
+  updateMobileRoomChatBadge();
   if (!silent) toast(`Đã rời phòng nghe chung #${oldCode}`);
 }
 
@@ -6389,14 +6648,13 @@ function startTogetherRoomListeners() {
   stopTogetherRoomListeners();
   if (!tgRoomCode) return;
 
-  // Polling nhanh + SSE cho độ ổn định tối đa trên mọi trình duyệt
   tgRoomPollTimer = setInterval(() => {
     if (tgRoomCode) fetchAndApplyRoomSnapshot(false);
   }, 2400);
 
-  if (typeof EventSource !== "undefined") {
+  if (typeof EventSource !== "undefined" && typeof FB_DB === "string" && FB_DB) {
     try {
-      const es = new EventSource(`${FIREBASE_DB_URL}/listen_rooms/${tgRoomCode}.json`);
+      const es = new EventSource(`${FB_DB}/listen_rooms/${tgRoomCode}.json`);
       const onEv = () => {
         if (tgRoomCode) fetchAndApplyRoomSnapshot(false);
       };
@@ -6412,11 +6670,15 @@ function startTogetherRoomListeners() {
 
   tgHeartbeatTimer = setInterval(async () => {
     if (!tgRoomCode || !myDeviceId) return;
+    const prof = tgGetMyDeviceProfile();
     try {
       await fbDbRequest(`listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}`, {
         method: "PATCH",
         body: {
           name: tgMyDisplayName(),
+          device: prof.label,
+          deviceCategory: prof.category,
+          deviceIcon: prof.icon,
           inVoice: tgInVoice,
           muted: tgMicMuted,
           lastSeen: Date.now()
@@ -6632,6 +6894,9 @@ function renderTogetherRoomUI() {
     $("tgRoleBadge").textContent = isHost ? "👑 CHỦ PHÒNG" : "🎧 THÀNH VIÊN";
     $("tgRoleBadge").className = `role-badge ${isHost ? "admin" : "member"}`;
   }
+  if ($("tgRoomPolicyBadge")) {
+    $("tgRoomPolicyBadge").textContent = tgFormatDevicePolicy(tgRoomData.devicePolicy || "all");
+  }
   if ($("tgGuestCtrlWrap")) {
     $("tgGuestCtrlWrap").classList.toggle("hidden", !isHost);
   }
@@ -6639,7 +6904,6 @@ function renderTogetherRoomUI() {
     $("tgAllowGuestCtrl").checked = tgRoomData.allowGuestControl !== false;
   }
 
-  // Track strip
   const pb = tgRoomData.playback;
   if (pb?.track) {
     if ($("tgTrackThumb")) $("tgTrackThumb").src = safeUrl(pb.track.thumb || "logo.jpg");
@@ -6653,13 +6917,16 @@ function renderTogetherRoomUI() {
   }
   updateTogetherPlayerProgressUI();
 
-  // Members & Voice cards
   const members = getActiveRoomMembers();
   if ($("tgMemberCount")) $("tgMemberCount").textContent = String(members.length);
+  if ($("tgMobMemberCount")) $("tgMobMemberCount").textContent = String(members.length);
   const grid = $("tgMembersGrid");
   if (grid) {
     grid.innerHTML = members.map((m) => {
       const isMe = m.deviceId === myDeviceId;
+      const cat = tgInferDeviceCategory(m);
+      const devIcon = m.deviceIcon || (cat === "mobile" ? "📱" : "💻");
+      const devLabel = m.device || (cat === "mobile" ? "Điện thoại" : "Máy tính");
       const speaking = Boolean(tgSpeakingMap.get(m.deviceId));
       const voiceCls = m.inVoice ? (m.muted ? "in-voice muted-mic" : "in-voice") : "";
       const voiceLabel = m.inVoice
@@ -6670,12 +6937,12 @@ function renderTogetherRoomUI() {
         <div class="tg-member-card ${voiceCls} ${speaking ? "speaking" : ""}" data-peer="${esc(m.deviceId)}">
           <div class="tg-member-avatar">${esc(initials)}</div>
           <div class="tg-member-name">${m.deviceId === tgRoomData.hostId ? "👑 " : ""}${esc(m.name || "Khách")}${isMe ? " (Bạn)" : ""}</div>
+          <div class="tg-member-device-tag">${devIcon} ${esc(devLabel)}</div>
           <span class="tg-member-voice-tag">${voiceLabel}</span>
         </div>`;
     }).join("");
   }
 
-  // Room Chat (strictly ordered by Firebase Push ID + Server Timestamp)
   renderTogetherChatMessages();
   renderWifiDevicesUI();
   updateTogetherBadges();
@@ -6691,6 +6958,7 @@ function renderTogetherChatMessages() {
       id,
       senderId: String(m.senderId || ""),
       senderName: String(m.senderName || "Khách"),
+      senderIcon: String(m.senderIcon || ""),
       text: String(m.text),
       type: m.type || "msg",
       createdAtMs: Number(m.createdAtMs) || 0
@@ -6699,9 +6967,14 @@ function renderTogetherChatMessages() {
 
   const latest = list.length ? list[list.length - 1] : null;
   const modalHidden = $("togetherModal")?.classList.contains("hidden");
+  const isSmallScreen = window.innerWidth <= 820;
   if (latest && latest.id !== tgLastChatId) {
-    if (tgLastChatId && modalHidden && latest.senderId !== myDeviceId) {
-      tgUnreadCount++;
+    if (tgLastChatId && latest.senderId !== myDeviceId) {
+      if (modalHidden) tgUnreadCount++;
+      if (isSmallScreen && tgMobileRoomTab !== "chat" && latest.type !== "system") {
+        tgMobileChatUnread++;
+        updateMobileRoomChatBadge();
+      }
     }
     tgLastChatId = latest.id;
   }
@@ -6711,16 +6984,17 @@ function renderTogetherChatMessages() {
     return;
   }
 
-  const prevScrollBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const prevScrollBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 65;
   box.innerHTML = list.map((m) => {
     if (m.type === "system") {
       return `<div class="chat-sys-line">${esc(m.text)}</div>`;
     }
     const isMine = m.senderId === myDeviceId;
+    const prefix = m.senderIcon ? `${m.senderIcon} ` : "";
     return `
       <div class="chat-bubble ${isMine ? "from-me" : "from-other"}">
         <div class="chat-bubble-head">
-          <strong>${esc(isMine ? "Bạn" : m.senderName)}</strong>
+          <strong>${esc(isMine ? "Bạn" : `${prefix}${m.senderName}`)}</strong>
           <span>${m.createdAtMs ? fmtClockTime(m.createdAtMs) : ""}</span>
         </div>
         <div class="chat-bubble-text">${esc(m.text)}</div>
@@ -6748,8 +7022,10 @@ async function postRoomSystemMessage(text, codeOverride = null) {
 }
 
 async function sendRoomChatMessage(text) {
+  ensureMyDeviceId();
   const clean = String(text || "").trim();
   if (!clean || !tgRoomCode) return;
+  const prof = tgGetMyDeviceProfile();
   try {
     await fbDbRequest(`listen_rooms/${tgRoomCode}/chat`, {
       method: "POST",
@@ -6757,13 +7033,16 @@ async function sendRoomChatMessage(text) {
         type: "msg",
         senderId: myDeviceId,
         senderName: tgMyDisplayName(),
+        senderIcon: prof.icon,
         text: clean.slice(0, 500),
         createdAtMs: { ".sv": "timestamp" }
       }
     }, false);
     await fetchAndApplyRoomSnapshot(false);
-  } catch {
-    toast("Không gửi được tin nhắn phòng — thử lại sau!");
+    const box = $("tgChatMessages");
+    if (box) box.scrollTop = box.scrollHeight;
+  } catch (err) {
+    toast(tgDescribeDbError(err, "Không gửi được tin nhắn phòng"));
   }
 }
 
@@ -6774,6 +7053,9 @@ function setupSpeakingMeter(peerId, stream) {
     if (!AudioCtx) return;
     if (!tgAudioCtxForMeter || tgAudioCtxForMeter.state === "closed") {
       tgAudioCtxForMeter = new AudioCtx();
+    }
+    if (tgAudioCtxForMeter.state === "suspended") {
+      tgAudioCtxForMeter.resume().catch(() => {});
     }
     const src = tgAudioCtxForMeter.createMediaStreamSource(stream);
     const analyser = tgAudioCtxForMeter.createAnalyser();
@@ -6804,9 +7086,10 @@ function setupSpeakingMeter(peerId, stream) {
 }
 
 async function joinVoiceChat() {
+  ensureMyDeviceId();
   if (!tgRoomCode || tgInVoice) return;
   if (!navigator.mediaDevices?.getUserMedia) {
-    toast("Trình duyệt không hỗ trợ Voice Chat (cần chạy trên HTTPS hoặc localhost).");
+    toast("Trình duyệt không hỗ trợ Voice Chat (hãy mở bằng Safari/Chrome chuẩn trên HTTPS).");
     return;
   }
   try {
@@ -6815,7 +7098,7 @@ async function joinVoiceChat() {
       video: false
     });
   } catch {
-    toast("Không truy cập được Micro! Hãy cấp quyền Micro cho trình duyệt rồi thử lại.");
+    toast("Không truy cập được Micro! Hãy cấp quyền Micro trong cài đặt trình duyệt rồi thử lại.");
     return;
   }
 
@@ -6949,6 +7232,8 @@ function createOrGetVoicePeer(peerId) {
       audioEl = document.createElement("audio");
       audioEl.autoplay = true;
       audioEl.playsInline = true;
+      audioEl.setAttribute("playsinline", "");
+      audioEl.setAttribute("webkit-playsinline", "");
       $("tgVoiceAudioPool")?.appendChild(audioEl);
       tgRemoteAudios.set(peerId, audioEl);
     }
@@ -6959,10 +7244,8 @@ function createOrGetVoicePeer(peerId) {
     setupSpeakingMeter(peerId, stream);
   };
   pc.onconnectionstatechange = () => {
-    if (["failed", "closed", "disconnected"].includes(pc.connectionState)) {
-      if (pc.connectionState === "failed" || pc.connectionState === "closed") {
-        cleanupVoicePeer(peerId);
-      }
+    if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+      cleanupVoicePeer(peerId);
     }
   };
   tgPeerConns.set(peerId, pc);
@@ -6991,12 +7274,10 @@ async function syncVoicePeersWithRoomMembers() {
       .map((m) => m.deviceId)
   );
 
-  // Dọn peer đã thoát voice
   for (const existingPeer of Array.from(tgPeerConns.keys())) {
     if (!activeVoicePeers.has(existingPeer)) cleanupVoicePeer(existingPeer);
   }
 
-  // Thiết lập kết nối với peer mới (chỉ máy có ID nhỏ hơn chủ động gửi offer để tránh đụng độ)
   for (const peerId of activeVoicePeers) {
     if (!tgPeerConns.has(peerId) && myDeviceId < peerId) {
       const pc = createOrGetVoicePeer(peerId);
@@ -7037,7 +7318,6 @@ async function pollVoiceSignals() {
         }
       } catch {}
 
-      // Xóa signal đã xử lý để giữ DB nhẹ
       fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}/${encodeURIComponent(sigId)}`, {
         method: "DELETE"
       }, false).catch(() => {});
@@ -7047,7 +7327,9 @@ async function pollVoiceSignals() {
 
 /* ---------- Khởi tạo sự kiện Listen Together ---------- */
 function openTogetherModal() {
+  ensureMyDeviceId();
   tgUnreadCount = 0;
+  renderMyDeviceStrip("ready");
   $("togetherModal")?.classList.remove("hidden");
   updateTogetherBadges();
   scanSameWifiDevices();
@@ -7098,7 +7380,35 @@ function bindTogetherOtpInputs() {
 }
 
 function initListenTogetherSystem() {
+  ensureMyDeviceId();
+  renderMyDeviceStrip("ready");
   bindTogetherOtpInputs();
+
+  // Cập nhật thông số kích thước khi xoay ngang/dọc điện thoại
+  window.addEventListener("resize", () => {
+    if (!$("togetherModal")?.classList.contains("hidden")) {
+      renderMyDeviceStrip();
+    }
+  });
+
+  // Tab mobile Lobby (Mã 6 số / Cùng Wi-Fi)
+  document.querySelectorAll("[data-lobby-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => switchTogetherLobbyTab(btn.dataset.lobbyTab));
+  });
+  // Tab mobile Room (Voice & Thành viên / Chat phòng)
+  document.querySelectorAll("[data-room-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => switchTogetherRoomTab(btn.dataset.roomTab));
+  });
+  // Bộ lọc loại thiết bị trên Radar Wi-Fi
+  document.querySelectorAll("[data-wifi-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      tgWifiFilter = btn.dataset.wifiFilter || "all";
+      document.querySelectorAll("[data-wifi-filter]").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+      renderWifiDevicesUI();
+    });
+  });
 
   $("navTogetherBtn")?.addEventListener("click", openTogetherModal);
   $("mwTogetherBtn")?.addEventListener("click", openTogetherModal);
@@ -7116,14 +7426,18 @@ function initListenTogetherSystem() {
   });
   $("tgScanWifiBtn")?.addEventListener("click", () => {
     toast("📡 Đang quét lại các thiết bị cùng mạng Wi-Fi...");
-    scanSameWifiDevices();
+    scanSameWifiDevices(true);
   });
 
-  // Click delegate cho danh sách Wi-Fi (cả ở Lobby và trong Phòng)
   const onWifiClick = (e) => {
     const joinBtn = e.target.closest("[data-wifi-join]");
     if (joinBtn) {
-      joinTogetherRoomByCode(joinBtn.dataset.wifiJoin, "CÙNG WI-FI", joinBtn.dataset.wifiName || "Cùng Wi-Fi");
+      joinTogetherRoomByCode(
+        joinBtn.dataset.wifiJoin,
+        "CÙNG WI-FI",
+        joinBtn.dataset.wifiName || "Cùng Wi-Fi",
+        joinBtn.dataset.wifiIcon || "🎵"
+      );
       return;
     }
     const pairBtn = e.target.closest("[data-wifi-pair]");
@@ -7134,10 +7448,9 @@ function initListenTogetherSystem() {
   $("tgWifiList")?.addEventListener("click", onWifiClick);
   $("tgRoomWifiQuick")?.addEventListener("click", onWifiClick);
 
-  // Room header controls
   $("tgCopyCodeBtn")?.addEventListener("click", async () => {
     if (!tgRoomCode) return;
-    const ok = await copyText(tgRoomCode);
+    const ok = await copyTextSafe(tgRoomCode);
     toast(ok ? `📋 Đã sao chép mã phòng: ${tgRoomCode}` : `Mã phòng của bạn: ${tgRoomCode}`);
   });
   $("tgLeaveRoomBtn")?.addEventListener("click", () => leaveTogetherRoom(false));
@@ -7152,7 +7465,6 @@ function initListenTogetherSystem() {
     } catch {}
   });
 
-  // Synced music controls inside room
   $("tgPlayPauseBtn")?.addEventListener("click", () => {
     if (!tgCanControlMusic()) return toast("Chỉ Chủ phòng mới có quyền điều khiển nhạc.");
     togglePlayPause(false);
@@ -7186,7 +7498,6 @@ function initListenTogetherSystem() {
     togetherNotifySeek(sec);
   });
 
-  // Voice chat controls
   $("tgVoiceJoinBtn")?.addEventListener("click", joinVoiceChat);
   $("tgVoiceLeaveBtn")?.addEventListener("click", () => leaveVoiceChat(false));
   $("tgMicToggleBtn")?.addEventListener("click", toggleVoiceMic);
@@ -7196,7 +7507,6 @@ function initListenTogetherSystem() {
     tgRemoteAudios.forEach((a) => { a.volume = tgVoiceVolume; });
   });
 
-  // Room chat + quick reactions
   $("tgChatForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const inp = $("tgChatInput");
@@ -7212,7 +7522,6 @@ function initListenTogetherSystem() {
     });
   });
 
-  // Incoming Wi-Fi Invite Modal actions
   $("wifiInvDeclineBtn")?.addEventListener("click", async () => {
     $("wifiInviteModal")?.classList.add("hidden");
     tgPendingInvite = null;
@@ -7225,15 +7534,14 @@ function initListenTogetherSystem() {
     await clearMyWifiInvite();
     if (inv?.roomCode) {
       $("togetherModal")?.classList.remove("hidden");
-      await joinTogetherRoomByCode(inv.roomCode, "CÙNG MẠNG WI-FI", inv.fromName || "Cùng Wi-Fi");
+      await joinTogetherRoomByCode(inv.roomCode, "CÙNG MẠNG WI-FI", inv.fromName || "Cùng Wi-Fi", inv.fromIcon || "🎵");
     }
   });
 
-  // Background Wi-Fi presence & invite checker
   setTimeout(() => {
     publishWifiPresence();
     checkIncomingWifiInvites();
-  }, 2200);
+  }, 1800);
 
   tgWifiPollTimer = setInterval(() => {
     if (!document.hidden) {
@@ -7249,17 +7557,17 @@ function initListenTogetherSystem() {
   }, 4500);
 
   window.addEventListener("beforeunload", () => {
-    if (tgRoomCode && myDeviceId) {
+    if (tgRoomCode && myDeviceId && typeof FB_DB === "string" && FB_DB) {
       try {
-        fetch(`${FIREBASE_DB_URL}/listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}.json`, {
+        fetch(`${FB_DB}/listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}.json`, {
           method: "DELETE",
           keepalive: true
         });
       } catch {}
     }
-    if (tgWifiHash && myDeviceId) {
+    if (tgWifiHash && myDeviceId && typeof FB_DB === "string" && FB_DB) {
       try {
-        fetch(`${FIREBASE_DB_URL}/wifi_radar/${tgWifiHash}/${encodeURIComponent(myDeviceId)}.json`, {
+        fetch(`${FB_DB}/wifi_radar/${tgWifiHash}/${encodeURIComponent(myDeviceId)}.json`, {
           method: "DELETE",
           keepalive: true
         });
@@ -7269,6 +7577,7 @@ function initListenTogetherSystem() {
 }
 
 (async function boot() {
+  ensureMyDeviceId();
   bindEvents();
   initListenTogetherSystem();
   await initData();

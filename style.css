@@ -2768,10 +2768,353 @@ td .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
   animation: wnPulseDot 1.4s ease-in-out infinite;
 }
 
+/* ---------- 4. PHÂN LOẠI ĐIỆN THOẠI / MÁY TÍNH & TỐI ƯU MOBILE ---------- */
+.tg-device-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 18px;
+  background: rgba(8, 12, 26, 0.72);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.tg-device-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.tg-device-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+.tg-device-badge.is-mobile {
+  background: rgba(0, 210, 255, 0.16);
+  border: 1px solid rgba(0, 210, 255, 0.45);
+  color: #7ee8ff;
+}
+.tg-device-badge.is-desktop {
+  background: rgba(124, 108, 255, 0.18);
+  border: 1px solid rgba(162, 155, 254, 0.45);
+  color: #c4b5fd;
+}
+.tg-db-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.tg-db-pill.ready {
+  color: #86efac;
+  background: rgba(74, 222, 128, 0.12);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+}
+.tg-db-pill.error {
+  color: #fca5a5;
+  background: rgba(248, 113, 113, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+}
+
+.tg-lobby-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.tg-lobby-grid {
+  flex: 1;
+  min-height: 0;
+}
+.tg-policy-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tg-policy-select {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: rgba(8, 12, 26, 0.92);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+}
+.tg-policy-select:focus {
+  outline: none;
+  border-color: #00d2ff;
+}
+.tg-policy-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  color: #cbd5e1;
+}
+
+.tg-device-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tg-filter-chip {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.tg-filter-chip.active {
+  background: rgba(0, 210, 255, 0.18);
+  border-color: rgba(0, 210, 255, 0.5);
+  color: #e0f2fe;
+}
+
+.wifi-dev-type-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+.wifi-dev-type-tag.is-mobile {
+  background: rgba(0, 210, 255, 0.18);
+  color: #7ee8ff;
+  border: 1px solid rgba(0, 210, 255, 0.42);
+}
+.wifi-dev-type-tag.is-desktop {
+  background: rgba(124, 108, 255, 0.2);
+  color: #c4b5fd;
+  border: 1px solid rgba(162, 155, 254, 0.42);
+}
+.radar-blip.is-mobile {
+  background: #00d2ff;
+  box-shadow: 0 0 10px #00d2ff;
+}
+.radar-blip.is-desktop {
+  background: #a855f7;
+  box-shadow: 0 0 10px #a855f7;
+}
+.tg-member-device-tag {
+  font-size: 0.65rem;
+  color: #94a3b8;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Tab chuyển nhanh chỉ hiện trên điện thoại */
+.tg-mobile-tabs {
+  display: none;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 12px;
+  background: rgba(9, 13, 28, 0.92);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.tg-mob-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.tg-mob-tab.active {
+  background: linear-gradient(135deg, rgba(108, 92, 231, 0.34), rgba(0, 210, 255, 0.24));
+  border-color: rgba(0, 210, 255, 0.55);
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(0, 210, 255, 0.16);
+}
+
+/* Đảm bảo flex container luôn cho phép cuộn mượt trên cả PC lẫn Mobile */
+.tg-room-view {
+  min-height: 0;
+}
+.tg-room-body {
+  flex: 1;
+  min-height: 0;
+}
+.tg-voice-col, .tg-chat-col {
+  min-height: 0;
+}
+.tg-chat-messages {
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
 @media (max-width: 820px) {
-  .tg-lobby-grid { grid-template-columns: 1fr; }
-  .tg-room-body { grid-template-columns: 1fr; max-height: 64vh; overflow-y: auto; }
-  .tg-voice-col { border-right: none; border-bottom: 1px solid var(--border); overflow-y: visible; }
-  .tg-chat-messages { min-height: 220px; max-height: 280px; }
-  .together-mini-pill { bottom: 78px; }
+  #togetherModal.overlay-modal {
+    padding: 8px;
+    align-items: stretch;
+  }
+  .together-dialog {
+    height: 94vh;
+    height: 94dvh;
+    max-height: 94vh;
+    max-height: 94dvh;
+    border-radius: 18px;
+    min-height: 0;
+  }
+  .tg-top-head {
+    padding: 10px 12px;
+    flex-shrink: 0;
+  }
+  .tg-head-icon {
+    width: 36px;
+    height: 36px;
+    font-size: 1.15rem;
+    border-radius: 11px;
+  }
+  .tg-title-wrap h2 {
+    font-size: 1rem;
+  }
+  .tg-title-wrap p {
+    font-size: 0.72rem;
+  }
+  .tg-device-strip {
+    padding: 6px 12px;
+    gap: 6px;
+  }
+  .tg-mobile-tabs {
+    display: grid;
+  }
+  /* Mobile Lobby: chuyển tab mượt & cuộn thoải mái */
+  .tg-lobby-grid {
+    grid-template-columns: 1fr;
+    padding: 10px 12px calc(16px + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+  .tg-lobby-wrap[data-mobile-lobby="code"] .tg-wifi-panel {
+    display: none;
+  }
+  .tg-lobby-wrap[data-mobile-lobby="wifi"] .tg-code-panel {
+    display: none;
+  }
+  .tg-panel {
+    padding: 13px;
+  }
+  .otp-digit {
+    height: 46px;
+    font-size: 16px;
+  }
+  .wifi-device-list {
+    max-height: none;
+    overflow-y: visible;
+  }
+
+  /* Mobile Room: thu gọn thanh đầu & tách rõ tab Voice / Chat */
+  .tg-room-bar {
+    padding: 8px 12px;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .tg-code-chip {
+    padding: 4px 9px;
+    font-size: 0.88rem;
+  }
+  .tg-player-strip {
+    padding: 8px 12px;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .tg-track-thumb {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+  }
+  .tg-track-info {
+    flex: 1 1 160px;
+  }
+  .tg-track-title {
+    font-size: 0.86rem;
+  }
+  .tg-track-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .tg-room-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    overflow: hidden;
+  }
+  .tg-voice-col {
+    flex: 1;
+    min-height: 0;
+    border-right: none;
+    border-bottom: none;
+    padding: 12px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+  .tg-chat-col {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .tg-room-view[data-mobile-room="voice"] .tg-chat-col {
+    display: none;
+  }
+  .tg-room-view[data-mobile-room="chat"] .tg-voice-col {
+    display: none;
+  }
+  .tg-chat-messages {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    padding: 10px 12px;
+  }
+  .tg-chat-col .chat-input-bar {
+    flex-shrink: 0;
+    padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+  #tgChatInput, .tg-policy-select {
+    font-size: 16px;
+  }
+  .together-mini-pill {
+    bottom: 78px;
+  }
 }

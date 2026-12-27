@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=2.2.1" />
+  <link rel="stylesheet" href="style.css?v=2.2.2" />
 </head>
 <body>
   <!-- Nền ánh sáng động -->
@@ -409,7 +409,7 @@
               <h3>⚡ Buộc Ctrl + F5 cho các thiết bị ở bản cập nhật cũ</h3>
               <p class="muted small">Ép trình duyệt xóa cache và tải lại toàn bộ trang web (tương đương Ctrl + F5) đối với các thiết bị đang mở bản cũ.</p>
             </div>
-            <span id="frCurrentVerBadge" class="chip-badge">Bản hiện tại: v2.2.1</span>
+            <span id="frCurrentVerBadge" class="chip-badge">Bản hiện tại: v2.2.2</span>
           </div>
 
           <div id="frInfoBox" class="info-callout">
@@ -418,7 +418,7 @@
 
           <div class="form-row-2">
             <label>Phiên bản mục tiêu (để mặc định hoặc nhập bản mới vừa đẩy lên)
-              <input id="frTargetVersion" type="text" placeholder="VD: 2.2.1" />
+              <input id="frTargetVersion" type="text" placeholder="VD: 2.2.2" />
             </label>
             <label>Lời nhắn hiển thị trước khi tải lại
               <input id="frReason" type="text" maxlength="160" value="Quản trị viên vừa phát hành bản cập nhật mới. Trang sẽ tự động làm mới (Ctrl+F5)!" />
@@ -917,82 +917,115 @@
           <span class="tg-head-icon">🎧</span>
           <div>
             <h2 id="tgModalTitle">Nghe Nhạc Chung &amp; Phòng Voice</h2>
-            <p class="muted small">Ghép đôi bằng mã 6 chữ số hoặc cùng mạng Wi-Fi • Đồng bộ nhạc, Voice Chat &amp; Nhắn tin</p>
+            <p class="muted small">Phân tách rõ Điện thoại &amp; Máy tính • Ghép mã 6 số hoặc cùng Wi-Fi</p>
           </div>
         </div>
         <button id="tgCloseBtn" class="icon-btn sm" type="button" aria-label="Đóng">×</button>
       </div>
 
+      <!-- Thanh nhận diện thiết bị & trạng thái kết nối DB -->
+      <div class="tg-device-strip">
+        <div class="tg-device-strip-left">
+          <span id="tgMyDeviceBadge" class="tg-device-badge is-desktop">💻 Máy tính</span>
+          <span id="tgMyDeviceSpec" class="muted small">Đang nhận diện trình duyệt...</span>
+        </div>
+        <span id="tgDbReadyBadge" class="tg-db-pill ready">● Sẵn sàng kết nối DB</span>
+      </div>
+
       <!-- LOBBY: CHƯA VÀO PHÒNG -->
-      <div id="tgLobbyView" class="tg-lobby-grid">
-        <!-- Cột 1: Mã 6 chữ số -->
-        <div class="tg-panel">
-          <div class="tg-panel-head">
-            <span class="chip-badge">CÁCH 1 • MÃ 6 CHỮ SỐ</span>
-            <h3>🔑 Tạo phòng hoặc Nhập mã</h3>
-            <p class="muted small">Tạo phòng riêng 6 số để mời bạn bè bất kỳ đâu hoặc nhập mã 6 số để ghép đôi ngay.</p>
-          </div>
-
-          <button id="tgCreateRoomBtn" class="btn btn-primary full tg-create-btn" type="button">
-            ✨ Tạo phòng nghe chung mới (Sinh mã 6 số)
-          </button>
-
-          <div class="tg-divider"><span>HOẶC NHẬP MÃ 6 SỐ CỦA BẠN BÈ</span></div>
-
-          <div id="tgOtpGroup" class="otp-group" aria-label="Nhập mã phòng 6 chữ số">
-            <input class="otp-digit" type="text" inputmode="numeric" maxlength="1" autocomplete="one-time-code" aria-label="Số 1" />
-            <input class="otp-digit" type="text" inputmode="numeric" maxlength="1" aria-label="Số 2" />
-            <input class="otp-digit" type="text" inputmode="numeric" maxlength="1" aria-label="Số 3" />
-            <input class="otp-digit" type="text" inputmode="numeric" maxlength="1" aria-label="Số 4" />
-            <input class="otp-digit" type="text" inputmode="numeric" maxlength="1" aria-label="Số 5" />
-            <input class="otp-digit" type="text" inputmode="numeric" maxlength="1" aria-label="Số 6" />
-          </div>
-
-          <button id="tgJoinRoomBtn" class="btn btn-ghost full" type="button">🚀 Ghép đôi vào phòng</button>
-          <p id="tgLobbyError" class="form-error hidden"></p>
+      <div id="tgLobbyWrap" class="tg-lobby-wrap" data-mobile-lobby="code">
+        <!-- Tab chuyển nhanh trên điện thoại -->
+        <div class="tg-mobile-tabs" role="tablist" aria-label="Chọn cách ghép đôi">
+          <button id="tgMobLobbyCodeTab" class="tg-mob-tab active" data-lobby-tab="code" type="button">🔑 Mã 6 số</button>
+          <button id="tgMobLobbyWifiTab" class="tg-mob-tab" data-lobby-tab="wifi" type="button">📡 Cùng Wi-Fi <span id="tgLobbyWifiCount" class="tab-badge hidden">0</span></button>
         </div>
 
-        <!-- Cột 2: Cùng mạng Wi-Fi -->
-        <div class="tg-panel tg-wifi-panel">
-          <div class="tg-panel-head-row">
-            <div>
-              <span class="chip-badge">CÁCH 2 • CÙNG MẠNG WI-FI</span>
-              <h3>📡 Radar thiết bị cùng Wi-Fi</h3>
+        <div id="tgLobbyView" class="tg-lobby-grid">
+          <!-- Cột 1: Mã 6 chữ số -->
+          <div class="tg-panel tg-code-panel">
+            <div class="tg-panel-head">
+              <span class="chip-badge">CÁCH 1 • MÃ 6 CHỮ SỐ</span>
+              <h3>🔑 Tạo phòng hoặc Nhập mã</h3>
+              <p class="muted small">Hoạt động trên mọi mạng &amp; mọi trình duyệt (kể cả Safari bật Ẩn IP). Chọn loại thiết bị được phép ghép trước khi tạo phòng.</p>
             </div>
-            <button id="tgScanWifiBtn" class="btn btn-xs btn-ghost" type="button">↻ Quét lại</button>
+
+            <div class="tg-policy-row">
+              <label for="tgRoomDevicePolicy" class="muted small">Chế độ ghép thiết bị của phòng:</label>
+              <select id="tgRoomDevicePolicy" class="tg-policy-select">
+                <option value="all" selected>🌐 Mọi thiết bị (Điện thoại + Máy tính)</option>
+                <option value="mobile">📱 Chỉ Điện thoại (iOS / Android)</option>
+                <option value="desktop">💻 Chỉ Máy tính (Windows / macOS)</option>
+              </select>
+            </div>
+
+            <button id="tgCreateRoomBtn" class="btn btn-primary full tg-create-btn" type="button">
+              ✨ Tạo phòng nghe chung mới (Sinh mã 6 số)
+            </button>
+
+            <div class="tg-divider"><span>HOẶC NHẬP MÃ 6 SỐ CỦA BẠN BÈ</span></div>
+
+            <div id="tgOtpGroup" class="otp-group" aria-label="Nhập mã phòng 6 chữ số">
+              <input class="otp-digit" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="one-time-code" aria-label="Số 1" />
+              <input class="otp-digit" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Số 2" />
+              <input class="otp-digit" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Số 3" />
+              <input class="otp-digit" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Số 4" />
+              <input class="otp-digit" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Số 5" />
+              <input class="otp-digit" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Số 6" />
+            </div>
+
+            <button id="tgJoinRoomBtn" class="btn btn-ghost full" type="button">🚀 Ghép đôi vào phòng</button>
+            <p id="tgLobbyError" class="form-error hidden"></p>
           </div>
 
-          <div class="wifi-radar-box">
-            <div class="radar-scope" aria-hidden="true">
-              <div class="radar-ring r1"></div>
-              <div class="radar-ring r2"></div>
-              <div class="radar-ring r3"></div>
-              <div class="radar-sweep"></div>
-              <div class="radar-center-dot"></div>
-              <div id="tgRadarBlips" class="radar-blips"></div>
+          <!-- Cột 2: Cùng mạng Wi-Fi -->
+          <div class="tg-panel tg-wifi-panel">
+            <div class="tg-panel-head-row">
+              <div>
+                <span class="chip-badge">CÁCH 2 • CÙNG MẠNG WI-FI</span>
+                <h3>📡 Radar thiết bị cùng Wi-Fi</h3>
+              </div>
+              <button id="tgScanWifiBtn" class="btn btn-xs btn-ghost" type="button">↻ Quét lại</button>
             </div>
-            <div class="radar-meta">
-              <div id="tgWifiStatusText" class="radar-status">Đang dò mạng Wi-Fi của bạn...</div>
-              <div id="tgWifiHashBadge" class="muted small">Mã nhận diện mạng được mã hóa an toàn (không lưu IP thô).</div>
-            </div>
-          </div>
 
-          <div id="tgWifiList" class="wifi-device-list">
-            <div class="muted small center" style="padding: 18px 8px;">Đang tìm các thiết bị đang mở web trong cùng mạng Wi-Fi...</div>
+            <div class="wifi-radar-box">
+              <div class="radar-scope" aria-hidden="true">
+                <div class="radar-ring r1"></div>
+                <div class="radar-ring r2"></div>
+                <div class="radar-ring r3"></div>
+                <div class="radar-sweep"></div>
+                <div class="radar-center-dot"></div>
+                <div id="tgRadarBlips" class="radar-blips"></div>
+              </div>
+              <div class="radar-meta">
+                <div id="tgWifiStatusText" class="radar-status">Đang dò mạng Wi-Fi của bạn...</div>
+                <div id="tgWifiHashBadge" class="muted small">Mã mạng được mã hóa an toàn (không lưu IP thô).</div>
+              </div>
+            </div>
+
+            <!-- Bộ lọc Điện thoại / Máy tính -->
+            <div id="tgWifiFilterBar" class="tg-device-filter-bar" role="group" aria-label="Lọc loại thiết bị">
+              <button class="tg-filter-chip active" data-wifi-filter="all" type="button">🌐 Tất cả (<span id="tgCntAll">0</span>)</button>
+              <button class="tg-filter-chip" data-wifi-filter="mobile" type="button">📱 Điện thoại (<span id="tgCntMobile">0</span>)</button>
+              <button class="tg-filter-chip" data-wifi-filter="desktop" type="button">💻 Máy tính (<span id="tgCntDesktop">0</span>)</button>
+            </div>
+
+            <div id="tgWifiList" class="wifi-device-list">
+              <div class="muted small center" style="padding: 18px 8px;">Đang tìm các thiết bị đang mở web trong cùng mạng Wi-Fi...</div>
+            </div>
           </div>
         </div>
       </div>
 
       <!-- PHÒNG ĐANG HOẠT ĐỘNG -->
-      <div id="tgRoomView" class="tg-room-view hidden">
+      <div id="tgRoomView" class="tg-room-view hidden" data-mobile-room="voice">
         <div class="tg-room-bar">
           <div class="tg-room-id-group">
-            <span class="muted small">MÃ PHÒNG:</span>
             <button id="tgCopyCodeBtn" class="tg-code-chip" type="button" title="Bấm để sao chép mã 6 số">
               <strong id="tgRoomCodeText">000000</strong>
               <span>📋</span>
             </button>
             <span id="tgRoleBadge" class="role-badge admin">CHỦ PHÒNG</span>
+            <span id="tgRoomPolicyBadge" class="tg-policy-pill">🌐 Mọi thiết bị</span>
             <span id="tgSyncStatus" class="ver-badge latest">● Đồng bộ trực tiếp</span>
           </div>
           <div class="tg-room-bar-actions">
@@ -1009,7 +1042,7 @@
           <img id="tgTrackThumb" class="tg-track-thumb" src="logo.jpg" alt="" />
           <div class="tg-track-info">
             <div id="tgTrackTitle" class="tg-track-title">Chưa có bài hát nào trong phòng</div>
-            <div id="tgTrackMeta" class="muted small">Bấm "Chọn bài hát" để phát cùng nhau ngay!</div>
+            <div id="tgTrackMeta" class="muted small">Bấm "🎵 Chọn bài" để phát cùng nhau ngay!</div>
             <div class="tg-seek-row">
               <span id="tgCurTime">0:00</span>
               <input id="tgSeekBar" type="range" min="0" max="100" value="0" />
@@ -1020,15 +1053,21 @@
             <button id="tgPrevBtn" class="icon-btn sm" type="button" title="Bài trước">⏮</button>
             <button id="tgPlayPauseBtn" class="icon-btn play-main" type="button" title="Phát / Tạm dừng đồng bộ">▶</button>
             <button id="tgNextBtn" class="icon-btn sm" type="button" title="Bài kế">⏭</button>
-            <button id="tgForceSyncBtn" class="btn btn-xs btn-ghost" type="button" title="Đồng bộ lại đúng giây">↻ Đồng bộ</button>
+            <button id="tgForceSyncBtn" class="btn btn-xs btn-ghost" type="button" title="Đồng bộ lại đúng giây">↻</button>
             <button id="tgOpenPickerBtn" class="btn btn-xs btn-primary" type="button">🎵 Chọn bài</button>
           </div>
         </div>
 
-        <!-- Chia 2 cột: Phòng Voice Chat + Chat Tin Nhắn -->
+        <!-- Tab chuyển nhanh Voice / Chat dành riêng cho màn hình điện thoại -->
+        <div class="tg-mobile-tabs tg-room-mobile-tabs" role="tablist" aria-label="Chuyển mục phòng nghe chung">
+          <button id="tgMobRoomVoiceTab" class="tg-mob-tab active" data-room-tab="voice" type="button">🎙️ Voice &amp; Thành viên (<span id="tgMobMemberCount">1</span>)</button>
+          <button id="tgMobRoomChatTab" class="tg-mob-tab" data-room-tab="chat" type="button">💬 Chat phòng <span id="tgMobChatBadge" class="tab-badge unread hidden">0</span></button>
+        </div>
+
+        <!-- Chia 2 cột trên máy tính / chuyển tab mượt mà trên điện thoại -->
         <div class="tg-room-body">
           <!-- Voice Chat & Thành viên -->
-          <div class="tg-voice-col">
+          <div class="tg-voice-col" data-room-panel="voice">
             <div class="tg-sub-head">
               <h4>🎙️ Phòng Voice &amp; Thành viên (<span id="tgMemberCount">1</span>)</h4>
               <span id="tgVoiceStateBadge" class="muted small">Chưa vào Voice</span>
@@ -1056,7 +1095,7 @@
           </div>
 
           <!-- Chat tin nhắn phòng -->
-          <div class="tg-chat-col">
+          <div class="tg-chat-col" data-room-panel="chat">
             <div class="tg-sub-head">
               <h4>💬 Chat phòng nghe chung</h4>
               <div class="tg-quick-reacts">
@@ -1092,12 +1131,12 @@
       </div>
       <div class="pairing-orbs">
         <div class="p-orb orb-left">
-          <span>🎧</span>
+          <span id="pfLeftIcon">🎧</span>
           <small id="pfLeftLabel">Bạn</small>
         </div>
         <div class="p-beam"></div>
         <div class="p-orb orb-right">
-          <span>🎵</span>
+          <span id="pfRightIcon">🎵</span>
           <small id="pfRightLabel">Phòng</small>
         </div>
       </div>
@@ -1127,6 +1166,6 @@
   <!-- Toast notifications -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="app.js?v=2.2.1"></script>
+  <script src="app.js?v=2.2.2"></script>
 </body>
 </html>
