@@ -9,7 +9,7 @@ const FIREBASE_CONFIG = {
   memberEmailDomain: "members.predatore.app"
 };
 
-const APP_VERSION = "2.2.2";
+const APP_VERSION = "2.2.3";
 const PAGE_LOADED_AT = Date.now();
 
 const STORAGE = {
@@ -3333,13 +3333,27 @@ async function loadAndPlayTrack(track, fromTogetherSync = false) {
     try {
       await audio.play();
       if (myPlaySeq !== playSeq) return;
+      tgMusicAutoplayBlocked = false;
+      if (typeof tgUpdateAudioUnlockBanners === "function") tgUpdateAudioUnlockBanners();
       $("mwNowMeta").textContent = `${track.author || "YouTube"} • Audio không quảng cáo`;
       $("mwPlayBtn").textContent = "⏸";
       $("mwMiniPlayBtn").textContent = "⏸";
       updateMediaSession(track, true);
       setTimeout(preloadNextTrackAudio, 1500);
-    } catch {
+    } catch (playErr) {
       if (myPlaySeq !== playSeq) return;
+      const errName = String(playErr?.name || "");
+      const errMsg = String(playErr?.message || "");
+      const isAutoplayBlock = errName === "NotAllowedError" || /notallowed|gesture|interact|autoplay|user agent/i.test(errMsg);
+      if (isAutoplayBlock) {
+        wantsPlaying = false;
+        tgMusicAutoplayBlocked = true;
+        $("mwNowMeta").textContent = `${track.author || "YouTube"} • Chạm ▶ để bật tiếng`;
+        $("mwPlayBtn").textContent = "▶";
+        $("mwMiniPlayBtn").textContent = "▶";
+        if (typeof tgUpdateAudioUnlockBanners === "function") tgUpdateAudioUnlockBanners();
+        return;
+      }
       activePlayMode = "iframe";
       $("mwModeBadge").textContent = "YT NoCookie";
       $("mwNowMeta").textContent = `${track.author || "YouTube"} • YouTube Mix`;
@@ -5882,8 +5896,25 @@ function bindNewFeatureEvents() {
 const TG_ICE_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
-  { urls: "stun:stun2.l.google.com:19302" }
+  { urls: "stun:stun2.l.google.com:19302" },
+  { urls: "stun:stun3.l.google.com:19302" },
+  { urls: "stun:stun4.l.google.com:19302" },
+  { urls: "stun:global.stun.twilio.com:3478" },
+  { urls: "stun:openrelay.metered.ca:80" },
+  {
+    urls: [
+      "turn:openrelay.metered.ca:80",
+      "turn:openrelay.metered.ca:443",
+      "turn:openrelay.metered.ca:443?transport=tcp",
+      "turns:openrelay.metered.ca:443?transport=tcp"
+    ],
+    username: "openrelayproject",
+    credential: "openrelayproject"
+  }
 ];
+
+const TG_SILENT_WAV_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+const TG_MEMBER_TTL_MS = 210000; // 3.5 phút (tránh iOS Safari tạm ngủ làm văng thành viên)
 
 let tgRoomCode = null;
 let tgRoomData = null;
@@ -5907,18 +5938,225 @@ let tgMobileRoomTab = "voice"; // "voice" | "chat"
 let tgPendingInvite = null;
 let tgHandledInviteIds = new Set();
 
+// Đồng bộ đồng hồ theo máy chủ Firebase & Mở khóa Audio iOS Safari
+let tgServerTimeOffsetMs = 0;
+let tgServerClockSynced = false;
+let tgMusicAutoplayBlocked = false;
+let tgVoiceAutoplayBlocked = false;
+let tgAudioUnlocked = false;
+
 // WebRTC Voice Chat state
 let tgInVoice = false;
 let tgMicMuted = false;
 let tgDeafened = false;
 let tgVoiceVolume = 0.9;
+let tgVoiceSessionId = "";
 let tgLocalStream = null;
 let tgPeerConns = new Map();
 let tgRemoteAudios = new Map();
 let tgSpeakingMap = new Map();
+let tgPendingIceMap = new Map();
+let tgPeerConnStateMap = new Map();
+let tgPeerVoiceSessionMap = new Map();
+let tgIceRestartTimers = new Map();
+let tgRemoteStatsTimer = null;
 let tgProcessedSignals = new Set();
 let tgVoiceSignalPollTimer = null;
+let tgVoiceSignalEventSource = null;
+let tgVoicePollingNow = false;
 let tgAudioCtxForMeter = null;
+
+function tgUpdateServerOffset(serverTs) {
+  const num = Number(serverTs);
+  if (Number.isFinite(num) && num > 1700000000000) {
+    tgServerTimeOffsetMs = num - Date.now();
+    tgServerClockSynced = true;
+  }
+}
+
+function tgServerNow() {
+  return Date.now() + tgServerTimeOffsetMs;
+}
+
+function tgBuildMyMemberPayload(overrides = {}) {
+  const prof = tgGetMyDeviceProfile();
+  return {
+    deviceId: myDeviceId,
+    name: tgMyDisplayName(),
+    device: prof.label,
+    deviceCategory: prof.category,
+    deviceIcon: prof.icon,
+    inVoice: Boolean(tgInVoice),
+    muted: Boolean(tgMicMuted),
+    voiceSessionId: tgInVoice ? tgVoiceSessionId : "",
+    lastSeen: { ".sv": "timestamp" },
+    ...overrides
+  };
+}
+
+async function tgSyncMyMemberPresence(overrides = {}, codeOverride = null) {
+  const code = codeOverride || tgRoomCode;
+  if (!code || !myDeviceId) return null;
+  try {
+    const res = await fbDbRequest(`listen_rooms/${code}/members/${encodeURIComponent(myDeviceId)}`, {
+      method: "PATCH",
+      body: tgBuildMyMemberPayload(overrides)
+    }, false);
+    if (res && res.lastSeen) tgUpdateServerOffset(res.lastSeen);
+    return res;
+  } catch {
+    return null;
+  }
+}
+
+function tgIsLocallyActuallyPlaying() {
+  if (activePlayMode === "audio") {
+    const a = $("mwAudio");
+    return Boolean(a && a.src && !a.paused && !a.ended);
+  }
+  if (activePlayMode === "iframe" && ytPlayer && ytPlayerReady && typeof ytPlayer.getPlayerState === "function") {
+    try {
+      const st = ytPlayer.getPlayerState();
+      return st === 1 || st === 3;
+    } catch {}
+  }
+  return false;
+}
+
+function tgUpdateAudioUnlockBanners() {
+  const musicBanner = $("tgMusicUnlockBanner");
+  if (musicBanner) {
+    const showMusic = Boolean(tgRoomCode && tgMusicAutoplayBlocked && tgRoomData?.playback?.track && tgRoomData?.playback?.isPlaying);
+    musicBanner.classList.toggle("hidden", !showMusic);
+  }
+  const voiceBanner = $("tgVoiceUnlockBanner");
+  if (voiceBanner) {
+    const showVoice = Boolean(tgRoomCode && tgInVoice && tgVoiceAutoplayBlocked);
+    voiceBanner.classList.toggle("hidden", !showVoice);
+  }
+}
+
+function tgUnlockAudioForIOS() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      if (!tgAudioCtxForMeter || tgAudioCtxForMeter.state === "closed") {
+        tgAudioCtxForMeter = new AudioCtx();
+      }
+      if (tgAudioCtxForMeter.state === "suspended") {
+        tgAudioCtxForMeter.resume().catch(() => {});
+      }
+    }
+  } catch {}
+
+  try {
+    const a = $("mwAudio");
+    if (a && (!a.src || (a.paused && !wantsPlaying && activePlayMode !== "audio"))) {
+      const prevSrc = a.getAttribute("src");
+      const prevMuted = a.muted;
+      a.muted = true;
+      a.src = TG_SILENT_WAV_URI;
+      const p = a.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          a.pause();
+          a.muted = prevMuted;
+          if (prevSrc) a.src = prevSrc;
+          else a.removeAttribute("src");
+          tgAudioUnlocked = true;
+        }).catch(() => {
+          a.muted = prevMuted;
+          if (prevSrc) a.src = prevSrc;
+          else a.removeAttribute("src");
+        });
+      }
+    } else {
+      tgAudioUnlocked = true;
+    }
+  } catch {}
+
+  tgResumeAllRemoteVoiceAudios(false);
+}
+
+async function tgResumeAllRemoteVoiceAudios(showToast = false) {
+  let anyBlocked = false;
+  let resumed = 0;
+  for (const [, audioEl] of tgRemoteAudios.entries()) {
+    try {
+      audioEl.volume = tgVoiceVolume;
+      audioEl.muted = tgDeafened;
+      await audioEl.play();
+      resumed++;
+    } catch {
+      anyBlocked = true;
+    }
+  }
+  tgVoiceAutoplayBlocked = anyBlocked;
+  tgUpdateAudioUnlockBanners();
+  if (showToast && !anyBlocked) {
+    toast(resumed > 0 ? "🔊 Đã bật tiếng Voice Chat!" : "🔊 Loa Voice Chat đã sẵn sàng!");
+  }
+}
+
+async function tgUnlockAndSyncMusic() {
+  tgUnlockAudioForIOS();
+  const pb = tgRoomData?.playback;
+  if (!pb || !pb.track) {
+    tgMusicAutoplayBlocked = false;
+    tgUpdateAudioUnlockBanners();
+    return;
+  }
+  const elapsed = pb.isPlaying && pb.updatedAt
+    ? Math.max(0, Math.min(3600, (tgServerNow() - Number(pb.updatedAt)) / 1000))
+    : 0;
+  const expectedPos = Math.max(0, Number(pb.position || 0) + elapsed);
+  const currentId = queue[queueIndex]?.id || "";
+
+  if (currentId === pb.track.id && activePlayMode === "audio" && $("mwAudio")?.src) {
+    const a = $("mwAudio");
+    try {
+      a.muted = false;
+      a.volume = Number($("mwVolume")?.value) || 0.8;
+      if (Number.isFinite(a.duration) && a.duration > 0 && expectedPos < a.duration - 0.8) {
+        try { a.currentTime = expectedPos; } catch {}
+      }
+      wantsPlaying = true;
+      await a.play();
+      if (expectedPos > 1.2 && Math.abs((a.currentTime || 0) - expectedPos) > 1.8) {
+        try { a.currentTime = expectedPos; } catch {}
+      }
+      tgMusicAutoplayBlocked = false;
+      $("mwPlayBtn").textContent = "⏸";
+      $("mwMiniPlayBtn").textContent = "⏸";
+      $("mwNowMeta").textContent = `${pb.track.author || "YouTube"} • Audio đồng bộ`;
+      tgUpdateAudioUnlockBanners();
+      updateTogetherPlayerProgressUI();
+      toast("🔊 Đã bật nhạc và đồng bộ đúng giây với phòng!");
+      return;
+    } catch {}
+  }
+
+  if (currentId === pb.track.id && activePlayMode === "iframe" && ytPlayer && ytPlayerReady) {
+    try {
+      wantsPlaying = true;
+      ytPlayer.unMute?.();
+      ytPlayer.setVolume?.(Math.round((Number($("mwVolume")?.value) || 0.8) * 100));
+      ytPlayer.seekTo?.(expectedPos, true);
+      ytPlayer.playVideo?.();
+      tgMusicAutoplayBlocked = false;
+      $("mwPlayBtn").textContent = "⏸";
+      $("mwMiniPlayBtn").textContent = "⏸";
+      tgUpdateAudioUnlockBanners();
+      updateTogetherPlayerProgressUI();
+      toast("🔊 Đã bật nhạc YouTube đồng bộ với phòng!");
+      return;
+    } catch {}
+  }
+
+  tgMusicAutoplayBlocked = false;
+  tgUpdateAudioUnlockBanners();
+  await applyRemotePlayback(pb, true);
+}
 
 function tgMyDisplayName() {
   ensureMyDeviceId();
@@ -6471,13 +6709,15 @@ async function createTogetherRoom(withAnim = true) {
         deviceIcon: prof.icon,
         inVoice: false,
         muted: false,
-        lastSeen: Date.now()
+        voiceSessionId: "",
+        lastSeen: { ".sv": "timestamp" }
       }
     }
   };
 
   try {
-    await fbDbRequest(`listen_rooms/${code}`, { method: "PUT", body: roomInit }, false);
+    const createdRes = await fbDbRequest(`listen_rooms/${code}`, { method: "PUT", body: roomInit }, false);
+    tgUpdateServerOffset(createdRes?.createdAt || createdRes?.members?.[myDeviceId]?.lastSeen);
     renderMyDeviceStrip("ready", "● Đã kết nối phòng");
     if (withAnim) {
       await playPairingAnimation({
@@ -6544,7 +6784,7 @@ async function joinTogetherRoomByCode(rawCode, pairSource = "MÃ 6 CHỮ SỐ", 
       await leaveTogetherRoom(true);
     }
 
-    await fbDbRequest(`listen_rooms/${code}/members/${encodeURIComponent(myDeviceId)}`, {
+    const joinedMemberRes = await fbDbRequest(`listen_rooms/${code}/members/${encodeURIComponent(myDeviceId)}`, {
       method: "PUT",
       body: {
         deviceId: myDeviceId,
@@ -6554,9 +6794,11 @@ async function joinTogetherRoomByCode(rawCode, pairSource = "MÃ 6 CHỮ SỐ", 
         deviceIcon: prof.icon,
         inVoice: false,
         muted: false,
-        lastSeen: Date.now()
+        voiceSessionId: "",
+        lastSeen: { ".sv": "timestamp" }
       }
     }, false);
+    tgUpdateServerOffset(joinedMemberRes?.lastSeen);
     renderMyDeviceStrip("ready", "● Đã kết nối phòng");
 
     await playPairingAnimation({
@@ -6621,6 +6863,9 @@ async function leaveTogetherRoom(silent = false) {
   tgMobileChatUnread = 0;
   tgLastChatId = "";
   tgLastAppliedSig = "";
+  tgMusicAutoplayBlocked = false;
+  tgVoiceAutoplayBlocked = false;
+  tgUpdateAudioUnlockBanners();
 
   $("tgRoomView")?.classList.add("hidden");
   $("tgLobbyWrap")?.classList.remove("hidden");
@@ -6668,24 +6913,13 @@ function startTogetherRoomListeners() {
     } catch {}
   }
 
-  tgHeartbeatTimer = setInterval(async () => {
+  // Gửi ngay 1 nhịp khi vào phòng để hiệu chuẩn đồng hồ máy chủ Firebase
+  tgSyncMyMemberPresence();
+
+  tgHeartbeatTimer = setInterval(() => {
     if (!tgRoomCode || !myDeviceId) return;
-    const prof = tgGetMyDeviceProfile();
-    try {
-      await fbDbRequest(`listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}`, {
-        method: "PATCH",
-        body: {
-          name: tgMyDisplayName(),
-          device: prof.label,
-          deviceCategory: prof.category,
-          deviceIcon: prof.icon,
-          inVoice: tgInVoice,
-          muted: tgMicMuted,
-          lastSeen: Date.now()
-        }
-      }, false);
-    } catch {}
-  }, 12000);
+    tgSyncMyMemberPresence();
+  }, 10000);
 
   tgUiClockTimer = setInterval(updateTogetherPlayerProgressUI, 600);
 }
@@ -6696,6 +6930,11 @@ async function fetchAndApplyRoomSnapshot(forceSyncPlayback = false) {
     const data = await fbDbRequest(`listen_rooms/${tgRoomCode}`, {}, false);
     if (!data) return;
     tgRoomData = data;
+    // Nếu bản ghi của chính mình vô tình bị mất trên DB (do Safari background/beforeunload), tự khôi phục ngay
+    const myRec = data.members && data.members[myDeviceId];
+    if (!myRec || !myRec.deviceId) {
+      tgSyncMyMemberPresence();
+    }
     renderTogetherRoomUI();
     if (data.playback) {
       applyRemotePlayback(data.playback, forceSyncPlayback);
@@ -6703,6 +6942,7 @@ async function fetchAndApplyRoomSnapshot(forceSyncPlayback = false) {
     if (tgInVoice) {
       syncVoicePeersWithRoomMembers();
     }
+    tgUpdateAudioUnlockBanners();
   } catch {}
 }
 
@@ -6731,7 +6971,8 @@ async function publishRoomPlayback(partial) {
   };
   tgLastAppliedSig = `${payload.seq}:${payload.track?.id || ""}:${payload.isPlaying}`;
   try {
-    await fbDbRequest(`listen_rooms/${tgRoomCode}/playback`, { method: "PUT", body: payload }, false);
+    const pbRes = await fbDbRequest(`listen_rooms/${tgRoomCode}/playback`, { method: "PUT", body: payload }, false);
+    tgUpdateServerOffset(pbRes?.updatedAt);
   } catch {}
 }
 
@@ -6770,7 +7011,7 @@ function togetherNotifySeek(sec) {
 
 async function applyRemotePlayback(pb, force = false) {
   if (!pb || !pb.track || !pb.track.id) return;
-  const sig = `${pb.seq || 0}:${pb.track.id}:${pb.isPlaying}`;
+  const sig = `${pb.seq || 0}:${pb.track.id}:${pb.isPlaying}:${Math.round(Number(pb.position || 0))}`;
   if (!force && pb.updatedBy === myDeviceId && sig === tgLastAppliedSig) return;
   if (!force && sig === tgLastAppliedSig) return;
 
@@ -6778,12 +7019,15 @@ async function applyRemotePlayback(pb, force = false) {
   tgApplyingSync = true;
   try {
     const currentId = queue[queueIndex]?.id || "";
-    const elapsed = pb.isPlaying && pb.updatedAt
-      ? Math.max(0, Math.min(600, (Date.now() - Number(pb.updatedAt)) / 1000))
-      : 0;
-    const expectedPos = Math.max(0, Number(pb.position || 0) + elapsed);
+    const calcExpectedPos = () => {
+      const elapsed = pb.isPlaying && pb.updatedAt
+        ? Math.max(0, Math.min(3600, (tgServerNow() - Number(pb.updatedAt)) / 1000))
+        : 0;
+      return Math.max(0, Number(pb.position || 0) + elapsed);
+    };
+    const expectedPos = calcExpectedPos();
 
-    if (currentId !== pb.track.id) {
+    if (currentId !== pb.track.id || (force && !tgIsLocallyActuallyPlaying() && pb.isPlaying && activePlayMode !== "audio" && activePlayMode !== "iframe")) {
       const idx = queue.findIndex((t) => t.id === pb.track.id);
       if (idx >= 0) {
         queueIndex = idx;
@@ -6793,10 +7037,21 @@ async function applyRemotePlayback(pb, force = false) {
         writeLS(STORAGE.QUEUE, queue);
       }
       await loadAndPlayTrack(queue[queueIndex], true);
-      if (expectedPos > 1.8) {
-        setTimeout(() => seekLocalPlayerTo(expectedPos), 850);
+
+      const syncSeekAfterLoad = () => {
+        const target = calcExpectedPos();
+        if (target > 1.5) seekLocalPlayerTo(target);
+      };
+      if (activePlayMode === "audio" && $("mwAudio")) {
+        const a = $("mwAudio");
+        if (a.readyState >= 1) syncSeekAfterLoad();
+        else a.addEventListener("loadedmetadata", syncSeekAfterLoad, { once: true });
       }
+      setTimeout(syncSeekAfterLoad, 900);
+
       if (!pb.isPlaying) {
+        tgMusicAutoplayBlocked = false;
+        tgUpdateAudioUnlockBanners();
         setTimeout(() => {
           wantsPlaying = false;
           if (activePlayMode === "audio") $("mwAudio")?.pause();
@@ -6804,19 +7059,58 @@ async function applyRemotePlayback(pb, force = false) {
           $("mwPlayBtn").textContent = "▶";
           $("mwMiniPlayBtn").textContent = "▶";
         }, 700);
+      } else {
+        // Kiểm tra sau 1.9s xem iOS Safari có chặn phát iframe/audio ở 0:00 không
+        setTimeout(() => {
+          if (!tgRoomCode || !tgRoomData?.playback?.isPlaying) return;
+          if (tgRoomData.playback.track?.id !== pb.track.id) return;
+          if (!tgIsLocallyActuallyPlaying()) {
+            tgMusicAutoplayBlocked = true;
+            tgUpdateAudioUnlockBanners();
+          } else {
+            tgMusicAutoplayBlocked = false;
+            tgUpdateAudioUnlockBanners();
+          }
+        }, 1900);
       }
     } else {
       const localPos = getCurrentPlayerPositionSec();
       if (force || Math.abs(localPos - expectedPos) > 2.4) {
         seekLocalPlayerTo(expectedPos);
       }
-      if (pb.isPlaying && !wantsPlaying) {
-        wantsPlaying = true;
-        if (activePlayMode === "audio") $("mwAudio")?.play().catch(() => {});
-        else if (activePlayMode === "iframe" && ytPlayer?.playVideo) ytPlayer.playVideo();
-        $("mwPlayBtn").textContent = "⏸";
-        $("mwMiniPlayBtn").textContent = "⏸";
-      } else if (!pb.isPlaying && wantsPlaying) {
+      if (pb.isPlaying) {
+        if (!tgIsLocallyActuallyPlaying()) {
+          wantsPlaying = true;
+          if (activePlayMode === "audio" && $("mwAudio")?.src) {
+            $("mwAudio").play().then(() => {
+              tgMusicAutoplayBlocked = false;
+              $("mwPlayBtn").textContent = "⏸";
+              $("mwMiniPlayBtn").textContent = "⏸";
+              tgUpdateAudioUnlockBanners();
+            }).catch(() => {
+              wantsPlaying = false;
+              tgMusicAutoplayBlocked = true;
+              $("mwPlayBtn").textContent = "▶";
+              $("mwMiniPlayBtn").textContent = "▶";
+              tgUpdateAudioUnlockBanners();
+            });
+          } else if (activePlayMode === "iframe" && ytPlayer?.playVideo) {
+            ytPlayer.playVideo();
+            $("mwPlayBtn").textContent = "⏸";
+            $("mwMiniPlayBtn").textContent = "⏸";
+            setTimeout(() => {
+              if (tgRoomCode && tgRoomData?.playback?.isPlaying && !tgIsLocallyActuallyPlaying()) {
+                tgMusicAutoplayBlocked = true;
+                tgUpdateAudioUnlockBanners();
+              }
+            }, 1500);
+          } else {
+            await loadAndPlayTrack(queue[queueIndex], true);
+          }
+        }
+      } else {
+        tgMusicAutoplayBlocked = false;
+        tgUpdateAudioUnlockBanners();
         wantsPlaying = false;
         if (activePlayMode === "audio") $("mwAudio")?.pause();
         else if (activePlayMode === "iframe" && ytPlayer?.pauseVideo) ytPlayer.pauseVideo();
@@ -6831,10 +7125,27 @@ async function applyRemotePlayback(pb, force = false) {
 
 /* ---------- Giao diện phòng & Chat trong phòng ---------- */
 function getActiveRoomMembers() {
-  if (!tgRoomData?.members) return [];
-  const now = Date.now();
-  return Object.values(tgRoomData.members)
-    .filter((m) => m && m.deviceId && (m.deviceId === myDeviceId || now - Number(m.lastSeen || 0) < 60000))
+  if (!tgRoomData?.members || typeof tgRoomData.members !== "object") return [];
+  const rawList = Object.entries(tgRoomData.members)
+    .filter(([, m]) => m && typeof m === "object")
+    .map(([key, m]) => ({ ...m, deviceId: m.deviceId || key }));
+
+  // Dùng giờ máy chủ Firebase (đã hiệu chuẩn) để 2 máy lệch đồng hồ KHÔNG bao giờ bị đá nhau khỏi danh sách
+  let refNow = tgServerNow();
+  if (!tgServerClockSynced) {
+    const maxSeen = rawList.reduce((acc, m) => Math.max(acc, Number(m.lastSeen || 0)), 0);
+    if (maxSeen > 1700000000000) refNow = Math.max(refNow, maxSeen);
+  }
+
+  return rawList
+    .filter((m) => {
+      if (!m.deviceId) return false;
+      if (m.deviceId === myDeviceId) return true;
+      const seen = Number(m.lastSeen || 0);
+      if (!seen) return true;
+      const age = refNow - seen;
+      return age < TG_MEMBER_TTL_MS && age > -120000;
+    })
     .sort((a, b) => (a.deviceId === tgRoomData.hostId ? -1 : b.deviceId === tgRoomData.hostId ? 1 : String(a.name || "").localeCompare(String(b.name || ""))));
 }
 
@@ -6882,7 +7193,8 @@ function updateTogetherPlayerProgressUI() {
     $("tgSeekBar").value = String(Math.min(100, Math.round((cur / dur) * 100)));
   }
   if ($("tgPlayPauseBtn")) {
-    $("tgPlayPauseBtn").textContent = wantsPlaying ? "⏸" : "▶";
+    const playingNow = tgIsLocallyActuallyPlaying();
+    $("tgPlayPauseBtn").textContent = playingNow ? "⏸" : "▶";
   }
 }
 
@@ -6932,6 +7244,18 @@ function renderTogetherRoomUI() {
       const voiceLabel = m.inVoice
         ? (m.muted ? "🔇 Đã tắt mic" : speaking ? "🗣️ Đang nói..." : "🎙️ Trong Voice")
         : "🎧 Chỉ nghe";
+      const pNet = !isMe && tgInVoice && m.inVoice ? tgPeerConnStateMap.get(m.deviceId) : null;
+      let netHtml = "";
+      if (pNet) {
+        if (pNet.state === "connected") {
+          const modeTxt = pNet.transport === "relay" ? "✓ TURN Xuyên mạng" : "✓ P2P Trực tiếp";
+          netHtml = `<span class="tg-peer-net-tag ok">${modeTxt}</span>`;
+        } else if (pNet.state === "failed" || pNet.state === "disconnected") {
+          netHtml = `<span class="tg-peer-net-tag warn">↻ Đang nối lại...</span>`;
+        } else {
+          netHtml = `<span class="tg-peer-net-tag">⏳ Đang kết nối...</span>`;
+        }
+      }
       const initials = (m.name || "U").replace(/^@/, "").slice(0, 2).toUpperCase();
       return `
         <div class="tg-member-card ${voiceCls} ${speaking ? "speaking" : ""}" data-peer="${esc(m.deviceId)}">
@@ -6939,6 +7263,7 @@ function renderTogetherRoomUI() {
           <div class="tg-member-name">${m.deviceId === tgRoomData.hostId ? "👑 " : ""}${esc(m.name || "Khách")}${isMe ? " (Bạn)" : ""}</div>
           <div class="tg-member-device-tag">${devIcon} ${esc(devLabel)}</div>
           <span class="tg-member-voice-tag">${voiceLabel}</span>
+          ${netHtml}
         </div>`;
     }).join("");
   }
@@ -7046,9 +7371,14 @@ async function sendRoomChatMessage(text) {
   }
 }
 
-/* ---------- PHÒNG VOICE CHAT (WEBRTC MESH AUDIO) ---------- */
+/* ---------- PHÒNG VOICE CHAT (WEBRTC MESH AUDIO + TURN XUYÊN MẠNG + iOS FIX) ---------- */
 function setupSpeakingMeter(peerId, stream) {
   try {
+    // Trên iOS Safari, gắn remote WebRTC stream vào AudioContext dễ làm WebKit tắt tiếng thẻ <audio>.
+    // Với máy khách từ xa trên iOS, ta đọc audioLevel qua WebRTC getStats() thay vì AudioContext.
+    const prof = tgGetMyDeviceProfile();
+    if (peerId !== myDeviceId && prof.os === "iOS") return;
+
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
     if (!tgAudioCtxForMeter || tgAudioCtxForMeter.state === "closed") {
@@ -7065,6 +7395,7 @@ function setupSpeakingMeter(peerId, stream) {
 
     const check = () => {
       if (!tgInVoice) return;
+      if (peerId !== myDeviceId && !tgPeerConns.has(peerId)) return;
       if (peerId === myDeviceId && tgMicMuted) {
         tgSpeakingMap.set(peerId, false);
       } else {
@@ -7072,17 +7403,105 @@ function setupSpeakingMeter(peerId, stream) {
         let sum = 0;
         for (let i = 0; i < data.length; i++) sum += data[i];
         const avg = sum / data.length;
-        const speaking = avg > 16;
+        const speaking = avg > 15;
         if (tgSpeakingMap.get(peerId) !== speaking) {
           tgSpeakingMap.set(peerId, speaking);
           const card = document.querySelector(`.tg-member-card[data-peer="${CSS.escape(peerId)}"]`);
           if (card) card.classList.toggle("speaking", speaking);
         }
       }
-      setTimeout(check, 160);
+      setTimeout(check, 170);
     };
     check();
   } catch {}
+}
+
+function startRemoteVoiceStatsPoller() {
+  if (tgRemoteStatsTimer) clearInterval(tgRemoteStatsTimer);
+  tgRemoteStatsTimer = setInterval(async () => {
+    if (!tgInVoice) return;
+    for (const [peerId, pc] of tgPeerConns.entries()) {
+      if (!pc || pc.connectionState === "closed") continue;
+      try {
+        const stats = await pc.getStats();
+        let activeCandidatePair = null;
+        let localCandMap = new Map();
+        let remoteSpeaking = false;
+
+        stats.forEach((report) => {
+          if (report.type === "local-candidate") {
+            localCandMap.set(report.id, report);
+          } else if (report.type === "candidate-pair" && (report.nominated || report.state === "succeeded") && report.currentRoundTripTime !== undefined) {
+            activeCandidatePair = report;
+          } else if (report.type === "inbound-rtp" && report.kind === "audio" && typeof report.audioLevel === "number") {
+            if (report.audioLevel > 0.03) remoteSpeaking = true;
+          }
+        });
+
+        const curInfo = tgPeerConnStateMap.get(peerId) || { state: pc.connectionState || "connecting", transport: "" };
+        if (activeCandidatePair && activeCandidatePair.localCandidateId) {
+          const lc = localCandMap.get(activeCandidatePair.localCandidateId);
+          if (lc && lc.candidateType) {
+            const tr = lc.candidateType === "relay" ? "relay" : "p2p";
+            if (curInfo.transport !== tr) {
+              curInfo.transport = tr;
+              tgPeerConnStateMap.set(peerId, curInfo);
+              updateVoiceControlsUI();
+              renderTogetherRoomUI();
+            }
+          }
+        }
+
+        // Cập nhật hiệu ứng đang nói cho remote peer trên iOS
+        if (tgGetMyDeviceProfile().os === "iOS" && tgSpeakingMap.get(peerId) !== remoteSpeaking) {
+          tgSpeakingMap.set(peerId, remoteSpeaking);
+          const card = document.querySelector(`.tg-member-card[data-peer="${CSS.escape(peerId)}"]`);
+          if (card) card.classList.toggle("speaking", remoteSpeaking);
+        }
+      } catch {}
+    }
+  }, 1800);
+}
+
+function stopVoiceSignalListeners() {
+  if (tgVoiceSignalEventSource) {
+    try { tgVoiceSignalEventSource.close(); } catch {}
+    tgVoiceSignalEventSource = null;
+  }
+  if (tgVoiceSignalPollTimer) {
+    clearInterval(tgVoiceSignalPollTimer);
+    tgVoiceSignalPollTimer = null;
+  }
+  if (tgRemoteStatsTimer) {
+    clearInterval(tgRemoteStatsTimer);
+    tgRemoteStatsTimer = null;
+  }
+}
+
+function startVoiceSignalListeners() {
+  stopVoiceSignalListeners();
+  if (!tgInVoice || !tgRoomCode || !myDeviceId) return;
+
+  // Poll dự phòng nhanh (900ms)
+  tgVoiceSignalPollTimer = setInterval(pollVoiceSignals, 900);
+
+  // EventSource thời gian thực cho tín hiệu WebRTC (<150ms)
+  if (typeof EventSource !== "undefined" && typeof FB_DB === "string" && FB_DB) {
+    try {
+      const es = new EventSource(`${FB_DB}/listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}.json`);
+      const trigger = () => {
+        if (tgInVoice && tgRoomCode) pollVoiceSignals();
+      };
+      es.addEventListener("put", trigger);
+      es.addEventListener("patch", trigger);
+      es.onerror = () => {
+        try { es.close(); } catch {}
+        tgVoiceSignalEventSource = null;
+      };
+      tgVoiceSignalEventSource = es;
+    } catch {}
+  }
+  startRemoteVoiceStatsPoller();
 }
 
 async function joinVoiceChat() {
@@ -7092,46 +7511,66 @@ async function joinVoiceChat() {
     toast("Trình duyệt không hỗ trợ Voice Chat (hãy mở bằng Safari/Chrome chuẩn trên HTTPS).");
     return;
   }
+
+  // Mở khóa AudioContext & Audio element NGAY trong thao tác chạm tay của người dùng (bắt buộc cho iOS Safari)
+  tgUnlockAudioForIOS();
+
   try {
     tgLocalStream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       video: false
     });
   } catch {
-    toast("Không truy cập được Micro! Hãy cấp quyền Micro trong cài đặt trình duyệt rồi thử lại.");
-    return;
+    try {
+      tgLocalStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    } catch {
+      toast("Không truy cập được Micro! Hãy cấp quyền Micro trong cài đặt trình duyệt rồi thử lại.");
+      return;
+    }
   }
 
   tgInVoice = true;
   tgMicMuted = false;
   tgDeafened = false;
+  tgVoiceAutoplayBlocked = false;
+  tgVoiceSessionId = `vs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   tgProcessedSignals.clear();
+  tgPendingIceMap.clear();
+  tgPeerConnStateMap.clear();
+  tgPeerVoiceSessionMap.clear();
 
   setupSpeakingMeter(myDeviceId, tgLocalStream);
   updateVoiceControlsUI();
 
+  // QUAN TRỌNG: Xóa tín hiệu cũ TRƯỚC khi đánh dấu inVoice:true để KHÔNG xóa nhầm Offer của đối phương vừa gửi sang
   try {
-    await fbDbRequest(`listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}`, {
-      method: "PATCH",
-      body: { inVoice: true, muted: false, lastSeen: Date.now() }
-    }, false);
     await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
   } catch {}
 
+  startVoiceSignalListeners();
+
+  await tgSyncMyMemberPresence({
+    inVoice: true,
+    muted: false,
+    voiceSessionId: tgVoiceSessionId
+  });
+
   await postRoomSystemMessage(`🎙️ ${tgMyDisplayName()} đã tham gia kênh Voice Chat.`);
-  tgVoiceSignalPollTimer = setInterval(pollVoiceSignals, 1100);
   await fetchAndApplyRoomSnapshot(false);
-  syncVoicePeersWithRoomMembers();
+  await syncVoicePeersWithRoomMembers();
+  pollVoiceSignals();
 }
 
 async function leaveVoiceChat(silent = false) {
   if (!tgInVoice && !tgLocalStream) return;
   tgInVoice = false;
   tgMicMuted = false;
-  if (tgVoiceSignalPollTimer) {
-    clearInterval(tgVoiceSignalPollTimer);
-    tgVoiceSignalPollTimer = null;
-  }
+  tgVoiceSessionId = "";
+  tgVoiceAutoplayBlocked = false;
+  stopVoiceSignalListeners();
+
+  tgIceRestartTimers.forEach((t) => clearTimeout(t));
+  tgIceRestartTimers.clear();
   tgPeerConns.forEach((pc) => {
     try { pc.close(); } catch {}
   });
@@ -7140,32 +7579,72 @@ async function leaveVoiceChat(silent = false) {
     try { el.srcObject = null; el.remove(); } catch {}
   });
   tgRemoteAudios.clear();
+  tgPendingIceMap.clear();
+  tgPeerConnStateMap.clear();
+  tgPeerVoiceSessionMap.clear();
   tgSpeakingMap.clear();
   if (tgLocalStream) {
     tgLocalStream.getTracks().forEach((t) => t.stop());
     tgLocalStream = null;
   }
   updateVoiceControlsUI();
+  tgUpdateAudioUnlockBanners();
 
   if (tgRoomCode) {
+    await tgSyncMyMemberPresence({ inVoice: false, muted: false, voiceSessionId: "" });
     try {
-      await fbDbRequest(`listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}`, {
-        method: "PATCH",
-        body: { inVoice: false, muted: false, lastSeen: Date.now() }
-      }, false);
       await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
     } catch {}
     if (!silent) await postRoomSystemMessage(`📞 ${tgMyDisplayName()} đã rời Voice Chat.`);
   }
 }
 
+async function reconnectAllVoicePeers() {
+  if (!tgInVoice || !tgRoomCode) return;
+  tgUnlockAudioForIOS();
+  toast("↻ Đang làm mới kết nối Voice Chat xuyên mạng (STUN/TURN)...");
+
+  for (const peerId of Array.from(tgPeerConns.keys())) {
+    cleanupVoicePeer(peerId);
+  }
+  tgProcessedSignals.clear();
+  tgPendingIceMap.clear();
+  tgPeerConnStateMap.clear();
+  tgPeerVoiceSessionMap.clear();
+  tgVoiceSessionId = `vs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+  try {
+    await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}`, { method: "DELETE" }, false);
+  } catch {}
+  await tgSyncMyMemberPresence({ inVoice: true, muted: tgMicMuted, voiceSessionId: tgVoiceSessionId });
+  await fetchAndApplyRoomSnapshot(false);
+  await syncVoicePeersWithRoomMembers();
+  pollVoiceSignals();
+  updateVoiceControlsUI();
+}
+
 function updateVoiceControlsUI() {
   $("tgVoiceJoinBtn")?.classList.toggle("hidden", tgInVoice);
   $("tgVoiceActiveBar")?.classList.toggle("hidden", !tgInVoice);
   if ($("tgVoiceStateBadge")) {
-    $("tgVoiceStateBadge").textContent = tgInVoice
-      ? (tgMicMuted ? "🔇 Đã tắt Micro" : "🟢 Đang kết nối Voice")
-      : "Chưa vào Voice";
+    if (!tgInVoice) {
+      $("tgVoiceStateBadge").textContent = "Chưa vào Voice";
+    } else if (tgMicMuted) {
+      $("tgVoiceStateBadge").textContent = "🔇 Đã tắt Micro";
+    } else {
+      const states = Array.from(tgPeerConnStateMap.values());
+      const connectedPeers = states.filter((s) => s.state === "connected");
+      if (connectedPeers.length > 0) {
+        const hasRelay = connectedPeers.some((s) => s.transport === "relay");
+        $("tgVoiceStateBadge").textContent = hasRelay
+          ? `🟢 Đã nối ${connectedPeers.length} máy (TURN)`
+          : `🟢 Đã nối ${connectedPeers.length} máy (P2P)`;
+      } else if (states.length > 0) {
+        $("tgVoiceStateBadge").textContent = "🟡 Đang nối Voice xuyên mạng...";
+      } else {
+        $("tgVoiceStateBadge").textContent = "🟢 Đang mở Voice (chờ bạn vào)";
+      }
+    }
   }
   if ($("tgMicToggleBtn")) {
     $("tgMicToggleBtn").textContent = tgMicMuted ? "🔇 Mic: Tắt" : "🎤 Mic: Bật";
@@ -7174,6 +7653,7 @@ function updateVoiceControlsUI() {
   if ($("tgDeafenBtn")) {
     $("tgDeafenBtn").textContent = tgDeafened ? "🔇 Loa: Tắt" : "🔊 Loa: Bật";
   }
+  tgUpdateAudioUnlockBanners();
   updateTogetherBadges();
 }
 
@@ -7183,10 +7663,7 @@ function toggleVoiceMic() {
   tgLocalStream.getAudioTracks().forEach((t) => { t.enabled = !tgMicMuted; });
   updateVoiceControlsUI();
   if (tgRoomCode) {
-    fbDbRequest(`listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}`, {
-      method: "PATCH",
-      body: { muted: tgMicMuted, lastSeen: Date.now() }
-    }, false).catch(() => {});
+    tgSyncMyMemberPresence({ muted: tgMicMuted });
   }
 }
 
@@ -7195,6 +7672,7 @@ function toggleVoiceDeafen() {
   tgRemoteAudios.forEach((audio) => {
     audio.muted = tgDeafened;
   });
+  if (!tgDeafened) tgResumeAllRemoteVoiceAudios(false);
   updateVoiceControlsUI();
 }
 
@@ -7205,6 +7683,7 @@ async function sendVoiceSignal(targetPeerId, type, data) {
       method: "POST",
       body: {
         from: myDeviceId,
+        sessionId: tgVoiceSessionId,
         type,
         data,
         ts: Date.now()
@@ -7213,9 +7692,57 @@ async function sendVoiceSignal(targetPeerId, type, data) {
   } catch {}
 }
 
+async function flushPendingIceCandidates(peerId, pc) {
+  const queueList = tgPendingIceMap.get(peerId);
+  if (!queueList || !queueList.length) return;
+  tgPendingIceMap.delete(peerId);
+  for (const cand of queueList) {
+    try {
+      await pc.addIceCandidate(new RTCIceCandidate(cand));
+    } catch {}
+  }
+}
+
+function scheduleVoicePeerRecovery(peerId) {
+  if (tgIceRestartTimers.has(peerId)) return;
+  const timer = setTimeout(async () => {
+    tgIceRestartTimers.delete(peerId);
+    if (!tgInVoice || !tgRoomCode) return;
+    const pc = tgPeerConns.get(peerId);
+    if (!pc) return;
+    const st = pc.iceConnectionState || pc.connectionState;
+    if (st === "connected" || st === "completed") return;
+
+    cleanupVoicePeer(peerId);
+    if (myDeviceId < peerId) {
+      await initiateVoiceOffer(peerId);
+    } else {
+      await sendVoiceSignal(peerId, "renegotiate", { reason: "ice_recovery" });
+    }
+  }, 4500);
+  tgIceRestartTimers.set(peerId, timer);
+}
+
+async function initiateVoiceOffer(peerId) {
+  if (!tgInVoice || !tgRoomCode) return;
+  const pc = createOrGetVoicePeer(peerId);
+  try {
+    tgPeerConnStateMap.set(peerId, { state: "connecting", transport: "" });
+    updateVoiceControlsUI();
+    const offer = await pc.createOffer({ offerToReceiveAudio: true });
+    await pc.setLocalDescription(offer);
+    await sendVoiceSignal(peerId, "offer", pc.localDescription.toJSON());
+  } catch {}
+}
+
 function createOrGetVoicePeer(peerId) {
   if (tgPeerConns.has(peerId)) return tgPeerConns.get(peerId);
-  const pc = new RTCPeerConnection({ iceServers: TG_ICE_SERVERS });
+  const pc = new RTCPeerConnection({
+    iceServers: TG_ICE_SERVERS,
+    iceCandidatePoolSize: 4
+  });
+  tgPeerConnStateMap.set(peerId, { state: "connecting", transport: "" });
+
   if (tgLocalStream) {
     tgLocalStream.getTracks().forEach((track) => pc.addTrack(track, tgLocalStream));
   }
@@ -7225,7 +7752,7 @@ function createOrGetVoicePeer(peerId) {
     }
   };
   pc.ontrack = (e) => {
-    const stream = e.streams[0];
+    const stream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
     if (!stream) return;
     let audioEl = tgRemoteAudios.get(peerId);
     if (!audioEl) {
@@ -7234,28 +7761,72 @@ function createOrGetVoicePeer(peerId) {
       audioEl.playsInline = true;
       audioEl.setAttribute("playsinline", "");
       audioEl.setAttribute("webkit-playsinline", "");
+      audioEl.controls = false;
       $("tgVoiceAudioPool")?.appendChild(audioEl);
       tgRemoteAudios.set(peerId, audioEl);
     }
     audioEl.srcObject = stream;
     audioEl.volume = tgVoiceVolume;
     audioEl.muted = tgDeafened;
-    audioEl.play().catch(() => {});
+    const playPromise = audioEl.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.then(() => {
+        tgVoiceAutoplayBlocked = false;
+        tgUpdateAudioUnlockBanners();
+      }).catch(() => {
+        tgVoiceAutoplayBlocked = true;
+        tgUpdateAudioUnlockBanners();
+      });
+    }
     setupSpeakingMeter(peerId, stream);
   };
-  pc.onconnectionstatechange = () => {
-    if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+
+  const handleStateUpdate = () => {
+    const ice = pc.iceConnectionState;
+    const conn = pc.connectionState;
+    const cur = tgPeerConnStateMap.get(peerId) || { state: "connecting", transport: "" };
+
+    if (conn === "connected" || ice === "connected" || ice === "completed") {
+      cur.state = "connected";
+      tgPeerConnStateMap.set(peerId, cur);
+      if (tgIceRestartTimers.has(peerId)) {
+        clearTimeout(tgIceRestartTimers.get(peerId));
+        tgIceRestartTimers.delete(peerId);
+      }
+    } else if (conn === "failed" || ice === "failed") {
+      cur.state = "failed";
+      tgPeerConnStateMap.set(peerId, cur);
+      scheduleVoicePeerRecovery(peerId);
+    } else if (conn === "disconnected" || ice === "disconnected") {
+      cur.state = "disconnected";
+      tgPeerConnStateMap.set(peerId, cur);
+      scheduleVoicePeerRecovery(peerId);
+    } else if (conn === "closed") {
       cleanupVoicePeer(peerId);
+      return;
+    } else {
+      cur.state = "connecting";
+      tgPeerConnStateMap.set(peerId, cur);
     }
+    updateVoiceControlsUI();
+    renderTogetherRoomUI();
   };
+
+  pc.oniceconnectionstatechange = handleStateUpdate;
+  pc.onconnectionstatechange = handleStateUpdate;
+
   tgPeerConns.set(peerId, pc);
   return pc;
 }
 
 function cleanupVoicePeer(peerId) {
+  if (tgIceRestartTimers.has(peerId)) {
+    clearTimeout(tgIceRestartTimers.get(peerId));
+    tgIceRestartTimers.delete(peerId);
+  }
   const pc = tgPeerConns.get(peerId);
   if (pc) {
-    try { pc.close(); } catch {}
+    try { pc.onicecandidate = null; pc.ontrack = null; pc.onconnectionstatechange = null; pc.oniceconnectionstatechange = null; pc.close(); } catch {}
     tgPeerConns.delete(peerId);
   }
   const el = tgRemoteAudios.get(peerId);
@@ -7263,66 +7834,117 @@ function cleanupVoicePeer(peerId) {
     try { el.srcObject = null; el.remove(); } catch {}
     tgRemoteAudios.delete(peerId);
   }
+  tgPendingIceMap.delete(peerId);
+  tgPeerConnStateMap.delete(peerId);
   tgSpeakingMap.delete(peerId);
 }
 
 async function syncVoicePeersWithRoomMembers() {
   if (!tgInVoice || !tgRoomCode) return;
-  const activeVoicePeers = new Set(
-    getActiveRoomMembers()
-      .filter((m) => m.inVoice && m.deviceId !== myDeviceId)
-      .map((m) => m.deviceId)
-  );
+  const activeVoiceMembers = getActiveRoomMembers().filter((m) => m.inVoice && m.deviceId !== myDeviceId);
+  const activeVoiceIds = new Set(activeVoiceMembers.map((m) => m.deviceId));
 
   for (const existingPeer of Array.from(tgPeerConns.keys())) {
-    if (!activeVoicePeers.has(existingPeer)) cleanupVoicePeer(existingPeer);
-  }
-
-  for (const peerId of activeVoicePeers) {
-    if (!tgPeerConns.has(peerId) && myDeviceId < peerId) {
-      const pc = createOrGetVoicePeer(peerId);
-      try {
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        await sendVoiceSignal(peerId, "offer", pc.localDescription.toJSON());
-      } catch {}
+    if (!activeVoiceIds.has(existingPeer)) {
+      cleanupVoicePeer(existingPeer);
+      tgPeerVoiceSessionMap.delete(existingPeer);
     }
   }
+
+  for (const member of activeVoiceMembers) {
+    const peerId = member.deviceId;
+    const remoteSession = String(member.voiceSessionId || "");
+    const prevSession = tgPeerVoiceSessionMap.get(peerId) || "";
+
+    // Nếu đối phương thoát ra vào lại Voice (đổi phiên), dọn kết nối cũ để bắt tay lại ngay
+    if (remoteSession && prevSession && remoteSession !== prevSession) {
+      cleanupVoicePeer(peerId);
+    }
+    if (remoteSession) tgPeerVoiceSessionMap.set(peerId, remoteSession);
+
+    if (!tgPeerConns.has(peerId) && myDeviceId < peerId) {
+      await initiateVoiceOffer(peerId);
+    }
+  }
+  updateVoiceControlsUI();
 }
 
 async function pollVoiceSignals() {
-  if (!tgInVoice || !tgRoomCode) return;
+  if (!tgInVoice || !tgRoomCode || tgVoicePollingNow) return;
+  tgVoicePollingNow = true;
   try {
     const raw = await fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}`, {}, false);
     if (!raw || typeof raw !== "object") return;
-    const entries = Object.entries(raw);
+
+    // Sắp xếp đúng thứ tự thời gian & ưu tiên offer/answer trước ice
+    const typeRank = { renegotiate: 0, offer: 1, answer: 2, ice: 3 };
+    const entries = Object.entries(raw).sort(([, a], [, b]) => {
+      const ta = Number(a?.ts || 0);
+      const tb = Number(b?.ts || 0);
+      if (ta !== tb) return ta - tb;
+      return (typeRank[a?.type] ?? 9) - (typeRank[b?.type] ?? 9);
+    });
+
     for (const [sigId, sig] of entries) {
       if (tgProcessedSignals.has(sigId)) continue;
       tgProcessedSignals.add(sigId);
-      if (!sig || !sig.from || sig.from === myDeviceId) continue;
 
-      const peerId = sig.from;
-      const pc = createOrGetVoicePeer(peerId);
-      try {
-        if (sig.type === "offer") {
-          await pc.setRemoteDescription(new RTCSessionDescription(sig.data));
-          const ans = await pc.createAnswer();
-          await pc.setLocalDescription(ans);
-          await sendVoiceSignal(peerId, "answer", pc.localDescription.toJSON());
-        } else if (sig.type === "answer") {
-          if (pc.signalingState === "have-local-offer") {
-            await pc.setRemoteDescription(new RTCSessionDescription(sig.data));
-          }
-        } else if (sig.type === "ice" && sig.data) {
-          await pc.addIceCandidate(new RTCIceCandidate(sig.data));
-        }
-      } catch {}
-
+      // Xóa gói đã nhận ngay để hộp thư gọn
       fbDbRequest(`listen_rooms/${tgRoomCode}/voice_signals/${encodeURIComponent(myDeviceId)}/${encodeURIComponent(sigId)}`, {
         method: "DELETE"
       }, false).catch(() => {});
+
+      if (!sig || !sig.from || sig.from === myDeviceId) continue;
+      // Bỏ qua tín hiệu quá cũ (> 60s)
+      if (sig.ts && Math.abs(Date.now() - Number(sig.ts)) > 60000 && !tgServerClockSynced) {
+        // Không lọc theo Date.now() nếu chưa biết lệch đồng hồ giữa 2 máy!
+      }
+
+      const peerId = sig.from;
+      try {
+        if (sig.type === "renegotiate") {
+          if (myDeviceId < peerId) {
+            cleanupVoicePeer(peerId);
+            await initiateVoiceOffer(peerId);
+          }
+          continue;
+        }
+
+        if (sig.type === "offer" && sig.data) {
+          let pc = tgPeerConns.get(peerId);
+          // Nếu đang có kết nối cũ bị lỗi hoặc chưa ổn định (glare / reconnect), tạo mới sạch sẽ
+          if (pc && (pc.signalingState !== "stable" || pc.connectionState === "failed" || pc.connectionState === "closed")) {
+            cleanupVoicePeer(peerId);
+            pc = null;
+          }
+          if (!pc) pc = createOrGetVoicePeer(peerId);
+          await pc.setRemoteDescription(new RTCSessionDescription(sig.data));
+          await flushPendingIceCandidates(peerId, pc);
+          const ans = await pc.createAnswer();
+          await pc.setLocalDescription(ans);
+          await sendVoiceSignal(peerId, "answer", pc.localDescription.toJSON());
+        } else if (sig.type === "answer" && sig.data) {
+          const pc = tgPeerConns.get(peerId);
+          if (pc && pc.signalingState === "have-local-offer") {
+            await pc.setRemoteDescription(new RTCSessionDescription(sig.data));
+            await flushPendingIceCandidates(peerId, pc);
+          }
+        } else if (sig.type === "ice" && sig.data) {
+          const pc = createOrGetVoicePeer(peerId);
+          if (pc.remoteDescription && pc.remoteDescription.type) {
+            await pc.addIceCandidate(new RTCIceCandidate(sig.data));
+          } else {
+            const list = tgPendingIceMap.get(peerId) || [];
+            list.push(sig.data);
+            tgPendingIceMap.set(peerId, list);
+          }
+        }
+      } catch {}
     }
   } catch {}
+  finally {
+    tgVoicePollingNow = false;
+  }
 }
 
 /* ---------- Khởi tạo sự kiện Listen Together ---------- */
@@ -7419,8 +8041,12 @@ function initListenTogetherSystem() {
     if (e.target === $("togetherModal")) closeTogetherModal();
   });
 
-  $("tgCreateRoomBtn")?.addEventListener("click", () => createTogetherRoom(true));
+  $("tgCreateRoomBtn")?.addEventListener("click", () => {
+    tgUnlockAudioForIOS();
+    createTogetherRoom(true);
+  });
   $("tgJoinRoomBtn")?.addEventListener("click", () => {
+    tgUnlockAudioForIOS();
     const code = Array.from(document.querySelectorAll("#tgOtpGroup .otp-digit")).map((i) => i.value).join("");
     joinTogetherRoomByCode(code, "MÃ 6 CHỮ SỐ");
   });
@@ -7466,20 +8092,33 @@ function initListenTogetherSystem() {
   });
 
   $("tgPlayPauseBtn")?.addEventListener("click", () => {
+    tgUnlockAudioForIOS();
+    // Nếu máy khách đang bị Safari chặn tự phát nhạc, bấm ▶ luôn mở khóa & đồng bộ tiếng ngay (dù chủ phòng khóa quyền đổi bài)
+    if (tgMusicAutoplayBlocked || (tgRoomData?.playback?.isPlaying && !tgIsLocallyActuallyPlaying())) {
+      tgUnlockAndSyncMusic();
+      return;
+    }
     if (!tgCanControlMusic()) return toast("Chỉ Chủ phòng mới có quyền điều khiển nhạc.");
     togglePlayPause(false);
   });
   $("tgPrevBtn")?.addEventListener("click", () => {
+    tgUnlockAudioForIOS();
     if (!tgCanControlMusic()) return toast("Chỉ Chủ phòng mới có quyền đổi bài.");
     playPrev();
   });
   $("tgNextBtn")?.addEventListener("click", () => {
+    tgUnlockAudioForIOS();
     if (!tgCanControlMusic()) return toast("Chỉ Chủ phòng mới có quyền đổi bài.");
     playNext();
   });
   $("tgForceSyncBtn")?.addEventListener("click", () => {
+    tgUnlockAndSyncMusic();
     fetchAndApplyRoomSnapshot(true);
-    toast("↻ Đã đồng bộ lại bài hát theo phòng!");
+  });
+  $("tgMusicUnlockBtn")?.addEventListener("click", () => tgUnlockAndSyncMusic());
+  $("tgVoiceUnlockBtn")?.addEventListener("click", () => {
+    tgUnlockAudioForIOS();
+    tgResumeAllRemoteVoiceAudios(true);
   });
   $("tgOpenPickerBtn")?.addEventListener("click", () => {
     closeTogetherModal();
@@ -7500,6 +8139,7 @@ function initListenTogetherSystem() {
 
   $("tgVoiceJoinBtn")?.addEventListener("click", joinVoiceChat);
   $("tgVoiceLeaveBtn")?.addEventListener("click", () => leaveVoiceChat(false));
+  $("tgVoiceReconnectBtn")?.addEventListener("click", reconnectAllVoicePeers);
   $("tgMicToggleBtn")?.addEventListener("click", toggleVoiceMic);
   $("tgDeafenBtn")?.addEventListener("click", toggleVoiceDeafen);
   $("tgVoiceVolume")?.addEventListener("input", () => {
@@ -7528,6 +8168,7 @@ function initListenTogetherSystem() {
     await clearMyWifiInvite();
   });
   $("wifiInvAcceptBtn")?.addEventListener("click", async () => {
+    tgUnlockAudioForIOS();
     const inv = tgPendingInvite;
     $("wifiInviteModal")?.classList.add("hidden");
     tgPendingInvite = null;
@@ -7556,8 +8197,28 @@ function initListenTogetherSystem() {
     if (!document.hidden) checkIncomingWifiInvites();
   }, 4500);
 
+  // Tự khôi phục sự hiện diện & kết nối Voice ngay khi người dùng mở lại Safari/tab trên điện thoại
+  const recoverRoomPresence = () => {
+    if (!tgRoomCode || !myDeviceId) return;
+    tgSyncMyMemberPresence();
+    fetchAndApplyRoomSnapshot(false);
+    if (tgInVoice) {
+      if (!tgVoiceSignalEventSource) startVoiceSignalListeners();
+      tgResumeAllRemoteVoiceAudios(false);
+      pollVoiceSignals();
+      syncVoicePeersWithRoomMembers();
+    }
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) recoverRoomPresence();
+  });
+  window.addEventListener("pageshow", recoverRoomPresence);
+  window.addEventListener("online", recoverRoomPresence);
+
   window.addEventListener("beforeunload", () => {
-    if (tgRoomCode && myDeviceId && typeof FB_DB === "string" && FB_DB) {
+    // Trên điện thoại (đặc biệt iOS Safari), KHÔNG xóa thành viên khi beforeunload vì Safari dễ kích hoạt lúc xin quyền Mic hoặc chuyển app
+    const isMobile = tgGetMyDeviceProfile().category === "mobile";
+    if (!isMobile && tgRoomCode && myDeviceId && typeof FB_DB === "string" && FB_DB) {
       try {
         fetch(`${FB_DB}/listen_rooms/${tgRoomCode}/members/${encodeURIComponent(myDeviceId)}.json`, {
           method: "DELETE",
@@ -7565,7 +8226,7 @@ function initListenTogetherSystem() {
         });
       } catch {}
     }
-    if (tgWifiHash && myDeviceId && typeof FB_DB === "string" && FB_DB) {
+    if (!isMobile && tgWifiHash && myDeviceId && typeof FB_DB === "string" && FB_DB) {
       try {
         fetch(`${FB_DB}/wifi_radar/${tgWifiHash}/${encodeURIComponent(myDeviceId)}.json`, {
           method: "DELETE",

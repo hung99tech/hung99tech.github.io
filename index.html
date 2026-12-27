@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=2.2.2" />
+  <link rel="stylesheet" href="style.css?v=2.2.3" />
 </head>
 <body>
   <!-- Nền ánh sáng động -->
@@ -409,7 +409,7 @@
               <h3>⚡ Buộc Ctrl + F5 cho các thiết bị ở bản cập nhật cũ</h3>
               <p class="muted small">Ép trình duyệt xóa cache và tải lại toàn bộ trang web (tương đương Ctrl + F5) đối với các thiết bị đang mở bản cũ.</p>
             </div>
-            <span id="frCurrentVerBadge" class="chip-badge">Bản hiện tại: v2.2.2</span>
+            <span id="frCurrentVerBadge" class="chip-badge">Bản hiện tại: v2.2.3</span>
           </div>
 
           <div id="frInfoBox" class="info-callout">
@@ -418,7 +418,7 @@
 
           <div class="form-row-2">
             <label>Phiên bản mục tiêu (để mặc định hoặc nhập bản mới vừa đẩy lên)
-              <input id="frTargetVersion" type="text" placeholder="VD: 2.2.2" />
+              <input id="frTargetVersion" type="text" placeholder="VD: 2.2.3" />
             </label>
             <label>Lời nhắn hiển thị trước khi tải lại
               <input id="frReason" type="text" maxlength="160" value="Quản trị viên vừa phát hành bản cập nhật mới. Trang sẽ tự động làm mới (Ctrl+F5)!" />
@@ -640,7 +640,7 @@
           </div>
         </div>
 
-        <audio id="mwAudio" preload="auto"></audio>
+        <audio id="mwAudio" preload="auto" playsinline webkit-playsinline></audio>
         <div id="mwYtSlot" class="mw-yt-slot hidden"></div>
 
         <div class="mw-progress-wrap">
@@ -1058,6 +1058,15 @@
           </div>
         </div>
 
+        <!-- Thanh mở khóa phát nhạc đồng bộ dành cho iOS Safari / trình duyệt chặn Autoplay -->
+        <div id="tgMusicUnlockBanner" class="tg-unlock-banner hidden" role="alert">
+          <div class="tg-unlock-text">
+            <strong>🔇 Trình duyệt đang chặn tự động phát nhạc</strong>
+            <span>Chạm nút bên phải 1 lần để bật tiếng và đồng bộ đúng giây với phòng.</span>
+          </div>
+          <button id="tgMusicUnlockBtn" class="btn btn-sm btn-primary" type="button">🔊 Bật nhạc đồng bộ</button>
+        </div>
+
         <!-- Tab chuyển nhanh Voice / Chat dành riêng cho màn hình điện thoại -->
         <div class="tg-mobile-tabs tg-room-mobile-tabs" role="tablist" aria-label="Chuyển mục phòng nghe chung">
           <button id="tgMobRoomVoiceTab" class="tg-mob-tab active" data-room-tab="voice" type="button">🎙️ Voice &amp; Thành viên (<span id="tgMobMemberCount">1</span>)</button>
@@ -1075,6 +1084,14 @@
 
             <div id="tgMembersGrid" class="tg-members-grid"></div>
 
+            <div id="tgVoiceUnlockBanner" class="tg-unlock-banner tg-voice-unlock hidden" role="alert">
+              <div class="tg-unlock-text">
+                <strong>🔇 Chưa nghe được tiếng Voice?</strong>
+                <span>Chạm để mở khóa loa WebRTC trên iPhone / Safari.</span>
+              </div>
+              <button id="tgVoiceUnlockBtn" class="btn btn-xs btn-primary" type="button">🔊 Bật tiếng Voice</button>
+            </div>
+
             <div class="tg-voice-controls">
               <button id="tgVoiceJoinBtn" class="btn btn-sm btn-primary full" type="button">🎙️ Tham gia Voice Chat</button>
               <div id="tgVoiceActiveBar" class="tg-voice-active-bar hidden">
@@ -1084,6 +1101,7 @@
                   <span>🔈</span>
                   <input id="tgVoiceVolume" type="range" min="0" max="1" step="0.05" value="0.9" />
                 </label>
+                <button id="tgVoiceReconnectBtn" class="btn btn-xs btn-ghost" type="button" title="Kết nối lại Voice xuyên mạng">↻ Nối lại</button>
                 <button id="tgVoiceLeaveBtn" class="btn btn-xs btn-danger" type="button">📞 Thoát Voice</button>
               </div>
             </div>
@@ -1117,7 +1135,7 @@
         </div>
       </div>
 
-      <div id="tgVoiceAudioPool" class="hidden" aria-hidden="true"></div>
+      <div id="tgVoiceAudioPool" class="tg-audio-pool" aria-hidden="true"></div>
     </div>
   </div>
 
@@ -1166,6 +1184,6 @@
   <!-- Toast notifications -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="app.js?v=2.2.2"></script>
+  <script src="app.js?v=2.2.3"></script>
 </body>
 </html>
