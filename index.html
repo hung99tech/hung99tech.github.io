@@ -10,13 +10,16 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=2.2.3" />
+  <link rel="stylesheet" href="style.css?v=2.3.0" />
 </head>
 <body>
   <!-- Nền ánh sáng động -->
   <div class="bg-orb orb-1"></div>
   <div class="bg-orb orb-2"></div>
   <div class="bg-grid"></div>
+  <!-- Lớp trang trí & hiệu ứng thời tiết/lễ hội trang chủ -->
+  <div id="seasonDecorLayer" class="season-decor-layer hidden" aria-hidden="true"></div>
+  <canvas id="seasonFxCanvas" class="season-fx-canvas hidden" aria-hidden="true"></canvas>
 
   <!-- ========== INTRO OVERLAY: Pedator + E bay vào + Ảnh bé ========== -->
   <div id="introOverlay" class="intro-overlay" aria-label="Intro PedatorE">
@@ -87,6 +90,7 @@
       <button id="navFavBtn" class="nav-btn" type="button">Yêu thích</button>
       <button id="navMusicBtn" class="nav-btn" type="button">🎵 Nhạc</button>
       <button id="navTogetherBtn" class="nav-btn nav-together" type="button">🎧 Nghe chung <span id="navTogetherBadge" class="tab-badge hidden">0</span></button>
+      <button id="navFxBtn" class="nav-btn nav-fx" type="button" title="Tùy chỉnh hiệu ứng trang chủ & chủ đề mùa lễ hội"><span id="navFxIcon">✨</span><span class="nav-fx-text"> Hiệu ứng</span></button>
       <button id="navAdminBtn" class="nav-btn nav-admin hidden" type="button">🛡️ Quản trị</button>
 
       <div class="nav-auth">
@@ -139,6 +143,7 @@
         <div id="categoryChips" class="chips"></div>
         <select id="sortSelect" class="sort-select" aria-label="Sắp xếp script">
           <option value="newest">Mới nhất</option>
+          <option value="trending">🔥 Hot &amp; Trending</option>
           <option value="views">Phổ biến (xem nhiều)</option>
           <option value="copies">Copy nhiều nhất</option>
           <option value="name">Tên A → Z</option>
@@ -209,7 +214,7 @@
               </datalist>
             </label>
           </div>
-          <div class="form-row-3">
+          <div class="form-row-2">
             <label>Phiên bản
               <input id="sfVersion" type="text" value="v1.0" placeholder="v1.0" />
             </label>
@@ -222,8 +227,22 @@
                 <option value="Đang bảo trì">Đang bảo trì</option>
               </select>
             </label>
+          </div>
+          <div class="form-row-2">
             <label>Tags (cách nhau bằng dấu phẩy)
               <input id="sfTags" type="text" placeholder="Universal, GUI, Keyless" />
+            </label>
+            <label>Hiệu ứng khung script
+              <select id="sfHighlight">
+                <option value="auto">✨ Tự động (Hot / Trending / Mới)</option>
+                <option value="none">Không có hiệu ứng</option>
+                <option value="hot">🔥 HOT (Lửa đỏ rực)</option>
+                <option value="trending">📈 TRENDING (Neon tím xanh)</option>
+                <option value="top">👑 TOP (Vàng kim lấp lánh)</option>
+                <option value="featured">💎 NỔI BẬT (Hologram)</option>
+                <option value="vip">⭐ VIP (Hoàng gia)</option>
+                <option value="new">✨ MỚI (Xanh ngọc)</option>
+              </select>
             </label>
           </div>
           <label>Mô tả ngắn *
@@ -481,6 +500,21 @@
             <label class="check"><input id="setCollabEnabled" type="checkbox" /> Bật intro collab YouTube</label>
             <label class="check"><input id="setAutoFill" type="checkbox" /> Mặc định tự động nối playlist</label>
           </div>
+          <label>Hiệu ứng mùa / lễ hội mặc định trang chủ
+            <select id="setDefaultSeason">
+              <option value="auto">🗓️ Tự động theo tháng hiện tại</option>
+              <option value="none">🚫 Tắt hiệu ứng mặc định</option>
+              <option value="noel">🎄 Noel / Giáng Sinh (Tuyết rơi)</option>
+              <option value="tet">🧧 Tết Nguyên Đán (Hoa mai, đào, pháo hoa)</option>
+              <option value="midautumn">🏮 Tết Trung Thu (Đèn lồng, trăng rằm)</option>
+              <option value="spring">🌸 Mùa Xuân (Hoa anh đào)</option>
+              <option value="summer">☀️ Mùa Hè / Hạ (Nắng vàng, bong bóng)</option>
+              <option value="autumn">🍂 Mùa Thu (Lá phong rơi)</option>
+              <option value="winter">❄️ Mùa Đông (Tuyết &amp; băng giá)</option>
+              <option value="halloween">🎃 Halloween (Dơi &amp; ma trơi)</option>
+              <option value="meteor">🌠 Mưa Sao Băng (Neon gaming)</option>
+            </select>
+          </label>
           <div class="form-actions">
             <button id="saveSettingsBtn" class="btn btn-primary" type="button">Lưu cài đặt</button>
           </div>
@@ -1054,7 +1088,40 @@
             <button id="tgPlayPauseBtn" class="icon-btn play-main" type="button" title="Phát / Tạm dừng đồng bộ">▶</button>
             <button id="tgNextBtn" class="icon-btn sm" type="button" title="Bài kế">⏭</button>
             <button id="tgForceSyncBtn" class="btn btn-xs btn-ghost" type="button" title="Đồng bộ lại đúng giây">↻</button>
+            <button id="tgWatchToggleBtn" class="btn btn-xs btn-watch" type="button" title="Bật/tắt chế độ xem chung màn hình YouTube">📺 Xem chung</button>
             <button id="tgOpenPickerBtn" class="btn btn-xs btn-primary" type="button">🎵 Chọn bài</button>
+          </div>
+        </div>
+
+        <!-- Khung Xem Chung Màn Hình YouTube (Đồng bộ với cả phòng) -->
+        <div id="tgVideoStage" class="tg-video-stage hidden" aria-label="Màn hình xem chung YouTube">
+          <div class="tg-video-head">
+            <div class="tg-video-title-row">
+              <span class="tg-live-watch-dot"></span>
+              <strong id="tgVideoStatusTitle">📺 Xem chung YouTube</strong>
+              <span id="tgVideoViewerCount" class="muted small"></span>
+            </div>
+            <div class="tg-video-head-actions">
+              <button id="tgVideoExpandBtn" class="btn btn-xs btn-ghost" type="button" title="Phóng to / Thu nhỏ rạp phim">⛶ Rạp phim</button>
+              <button id="tgVideoHideBtn" class="btn btn-xs btn-ghost" type="button" title="Ẩn màn hình video (chỉ nghe tiếng)">🎧 Chỉ nghe</button>
+            </div>
+          </div>
+
+          <form id="tgYtQuickForm" class="tg-yt-quick-bar">
+            <input id="tgYtQuickInput" type="search" placeholder="Dán link YouTube hoặc tìm video xem chung..." autocomplete="off" />
+            <button id="tgYtQuickBtn" class="btn btn-xs btn-primary" type="submit">🔍 Tìm / Phát</button>
+          </form>
+
+          <div id="tgYtQuickResults" class="tg-yt-quick-results hidden"></div>
+
+          <div id="tgVideoSlotWrap" class="tg-video-slot-wrap">
+            <div id="tgVideoSlot" class="tg-video-slot">
+              <div id="tgVideoEmptyHint" class="tg-video-empty-hint">
+                <div class="tg-video-empty-icon">📺</div>
+                <strong>Chưa có video YouTube nào đang phát</strong>
+                <span class="muted small">Tìm tên video hoặc dán link YouTube ở thanh trên để xem chung cùng cả phòng!</span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1067,10 +1134,11 @@
           <button id="tgMusicUnlockBtn" class="btn btn-sm btn-primary" type="button">🔊 Bật nhạc đồng bộ</button>
         </div>
 
-        <!-- Tab chuyển nhanh Voice / Chat dành riêng cho màn hình điện thoại -->
+        <!-- Tab chuyển nhanh Video / Voice / Chat dành riêng cho màn hình điện thoại -->
         <div class="tg-mobile-tabs tg-room-mobile-tabs" role="tablist" aria-label="Chuyển mục phòng nghe chung">
-          <button id="tgMobRoomVoiceTab" class="tg-mob-tab active" data-room-tab="voice" type="button">🎙️ Voice &amp; Thành viên (<span id="tgMobMemberCount">1</span>)</button>
-          <button id="tgMobRoomChatTab" class="tg-mob-tab" data-room-tab="chat" type="button">💬 Chat phòng <span id="tgMobChatBadge" class="tab-badge unread hidden">0</span></button>
+          <button id="tgMobRoomVideoTab" class="tg-mob-tab" data-room-tab="video" type="button">📺 Video</button>
+          <button id="tgMobRoomVoiceTab" class="tg-mob-tab active" data-room-tab="voice" type="button">🎙️ Voice (<span id="tgMobMemberCount">1</span>)</button>
+          <button id="tgMobRoomChatTab" class="tg-mob-tab" data-room-tab="chat" type="button">💬 Chat <span id="tgMobChatBadge" class="tab-badge unread hidden">0</span></button>
         </div>
 
         <!-- Chia 2 cột trên máy tính / chuyển tab mượt mà trên điện thoại -->
@@ -1181,9 +1249,70 @@
     </div>
   </div>
 
+  <!-- ========== MODAL TÙY CHỈNH HIỆU ỨNG TRANG CHỦ & CHỦ ĐỀ MÙA LỄ HỘI ========== -->
+  <div id="fxPanelModal" class="overlay-modal hidden" role="dialog" aria-modal="true" aria-labelledby="fxPanelTitle">
+    <div class="glass-dialog fx-panel-dialog">
+      <div class="modal-head">
+        <div>
+          <span class="chip-badge">TÙY CHỈNH GIAO DIỆN</span>
+          <h2 id="fxPanelTitle">✨ Hiệu ứng Trang chủ &amp; Mùa lễ hội</h2>
+          <p class="muted small">Tự do bật/tắt tuyết rơi, hoa đào Tết, đèn lồng Trung Thu, lá thu, nắng hè và hiệu ứng khung Hot/Trending.</p>
+        </div>
+        <button id="fxCloseBtn" class="icon-btn sm" type="button" aria-label="Đóng">×</button>
+      </div>
+
+      <div class="fx-master-row">
+        <label class="fx-switch-label" for="fxMasterToggle">
+          <div>
+            <strong>Bật hiệu ứng rơi &amp; chuyển động</strong>
+            <div class="muted small">Tự tối ưu giảm hạt trên màn hình bé &amp; tạm dừng khi ẩn tab</div>
+          </div>
+          <input id="fxMasterToggle" class="fx-switch" type="checkbox" checked />
+        </label>
+      </div>
+
+      <div class="fx-section-label">Chọn chủ đề mùa / lễ hội</div>
+      <div id="fxPresetGrid" class="fx-preset-grid">
+        <button class="fx-preset-card" data-season="auto" type="button"><span>🗓️</span><strong>Tự động</strong><small id="fxAutoSub">Theo tháng</small></button>
+        <button class="fx-preset-card" data-season="none" type="button"><span>🚫</span><strong>Tắt</strong><small>Tối giản</small></button>
+        <button class="fx-preset-card" data-season="noel" type="button"><span>🎄</span><strong>Noel</strong><small>Tuyết rơi</small></button>
+        <button class="fx-preset-card" data-season="tet" type="button"><span>🧧</span><strong>Tết</strong><small>Mai &amp; Đào</small></button>
+        <button class="fx-preset-card" data-season="midautumn" type="button"><span>🏮</span><strong>Trung Thu</strong><small>Đèn lồng</small></button>
+        <button class="fx-preset-card" data-season="spring" type="button"><span>🌸</span><strong>Xuân</strong><small>Anh đào</small></button>
+        <button class="fx-preset-card" data-season="summer" type="button"><span>☀️</span><strong>Hạ / Hè</strong><small>Nắng &amp; bọt</small></button>
+        <button class="fx-preset-card" data-season="autumn" type="button"><span>🍂</span><strong>Thu</strong><small>Lá phong</small></button>
+        <button class="fx-preset-card" data-season="winter" type="button"><span>❄️</span><strong>Đông</strong><small>Băng tuyết</small></button>
+        <button class="fx-preset-card" data-season="halloween" type="button"><span>🎃</span><strong>Halloween</strong><small>Dơi &amp; lửa</small></button>
+        <button class="fx-preset-card" data-season="meteor" type="button"><span>🌠</span><strong>Sao băng</strong><small>Neon đêm</small></button>
+      </div>
+
+      <div class="fx-sliders-grid">
+        <label class="fx-slider-box">
+          <div class="fx-slider-head"><span>Mật độ hạt</span><strong id="fxDensityVal">Vừa</strong></div>
+          <input id="fxDensityRange" type="range" min="0.4" max="1.8" step="0.1" value="1" />
+        </label>
+        <label class="fx-slider-box">
+          <div class="fx-slider-head"><span>Tốc độ chuyển động</span><strong id="fxSpeedVal">1.0x</strong></div>
+          <input id="fxSpeedRange" type="range" min="0.5" max="2" step="0.1" value="1" />
+        </label>
+      </div>
+
+      <div class="fx-toggles-list">
+        <label class="check"><input id="fxThemeTintToggle" type="checkbox" checked /> Đổi tông màu nền ánh sáng theo mùa</label>
+        <label class="check"><input id="fxDecorToggle" type="checkbox" checked /> Hiện trang trí góc (dây đèn Noel, trăng rằm, đèn lồng Tết...)</label>
+        <label class="check"><input id="fxCardFxToggle" type="checkbox" checked /> Hiệu ứng khung script (🔥 HOT, 📈 TRENDING, 👑 TOP...)</label>
+      </div>
+
+      <div class="fx-footer-row">
+        <span id="fxActiveStatus" class="muted small">Đang chạy: Tự động</span>
+        <button id="fxResetBtn" class="btn btn-xs btn-ghost" type="button">↺ Mặc định</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast notifications -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="app.js?v=2.2.3"></script>
+  <script src="app.js?v=2.3.0"></script>
 </body>
 </html>

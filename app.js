@@ -9,7 +9,7 @@ const FIREBASE_CONFIG = {
   memberEmailDomain: "members.predatore.app"
 };
 
-const APP_VERSION = "2.2.3";
+const APP_VERSION = "2.3.0";
 const PAGE_LOADED_AT = Date.now();
 
 const STORAGE = {
@@ -25,7 +25,8 @@ const STORAGE = {
   LAST_KICK_ID: "pedatore_last_kick_id_v1",
   WELCOME_SEEN: "pedatore_welcome_seen_v1",
   ADMIN_CHAT_READ: "pedatore_admin_chat_read_v1",
-  CLIENT_CHAT_SEEN: "pedatore_client_chat_seen_v1"
+  CLIENT_CHAT_SEEN: "pedatore_client_chat_seen_v1",
+  FX_PREFS: "pedatore_fx_prefs_v1"
 };
 
 const DEFAULT_PIPED = [
@@ -54,6 +55,7 @@ const DEFAULT_SETTINGS = {
   introEnabled: true,
   collabEnabled: true,
   autoFill: true,
+  defaultSeason: "auto",
   ytApiKey: "",
   pipedInstances: [...DEFAULT_PIPED],
   invidiousInstances: [...DEFAULT_INVIDIOUS]
@@ -353,13 +355,21 @@ function normalizeScriptObj(raw, fallbackId) {
     tags,
     description: String(raw.description || ""),
     notes: String(raw.notes || ""),
+    highlight: String(raw.highlight || "auto"),
     code: String(raw.code || "")
   };
 }
 
+function getScriptHeatScore(s) {
+  const boostMap = { top: 400, hot: 300, trending: 250, vip: 220, featured: 200, new: 100 };
+  const boost = boostMap[String(s?.highlight || "auto")] || 0;
+  return (Number(s?.copies) || 0) * 3 + (Number(s?.views) || 0) + boost;
+}
+
 function sortScriptsList(list, sortMode = "newest") {
   const arr = [...list];
-  if (sortMode === "views") arr.sort((a, b) => (Number(b.views) || 0) - (Number(a.views) || 0));
+  if (sortMode === "trending") arr.sort((a, b) => getScriptHeatScore(b) - getScriptHeatScore(a));
+  else if (sortMode === "views") arr.sort((a, b) => (Number(b.views) || 0) - (Number(a.views) || 0));
   else if (sortMode === "copies") arr.sort((a, b) => (Number(b.copies) || 0) - (Number(a.copies) || 0));
   else if (sortMode === "name") arr.sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "vi"));
   else {
@@ -1936,6 +1946,54 @@ function renderStats() {
   $("statUsers").textContent = getDisplayUserCount();
 }
 
+function computeScriptHighlightMap(allScripts) {
+  const map = new Map();
+  if (!Array.isArray(allScripts) || !allScripts.length) return map;
+
+  const ranked = [...allScripts].sort((a, b) => {
+    const sa = (Number(a.copies) || 0) * 3 + (Number(a.views) || 0);
+    const sb = (Number(b.copies) || 0) * 3 + (Number(b.views) || 0);
+    return sb - sa;
+  });
+
+  const now = Date.now();
+  ranked.forEach((s, idx) => {
+    const manual = String(s.highlight || "auto");
+    if (manual && manual !== "auto") {
+      if (manual !== "none") map.set(s.id, manual);
+      return;
+    }
+    const score = (Number(s.copies) || 0) * 3 + (Number(s.views) || 0);
+    if (idx === 0 && score >= 150) {
+      map.set(s.id, "top");
+    } else if (idx <= 1 && (Number(s.copies) || 0) >= 60) {
+      map.set(s.id, "hot");
+    } else if (idx <= 3 && score >= 250) {
+      map.set(s.id, "trending");
+    } else if (s.status === "Cập nhật mới") {
+      map.set(s.id, "new");
+    } else {
+      const createdMs = Number(s.createdAtMs) || Date.parse(s.createdAt || "") || 0;
+      if (createdMs && now - createdMs < 7 * 86400000) {
+        map.set(s.id, "new");
+      }
+    }
+  });
+  return map;
+}
+
+function getHighlightBadgeMeta(fx) {
+  const meta = {
+    hot: { label: "🔥 HOT", cls: "fx-ribbon-hot" },
+    trending: { label: "📈 TRENDING", cls: "fx-ribbon-trending" },
+    top: { label: "👑 TOP", cls: "fx-ribbon-top" },
+    featured: { label: "💎 NỔI BẬT", cls: "fx-ribbon-featured" },
+    vip: { label: "⭐ VIP", cls: "fx-ribbon-vip" },
+    new: { label: "✨ MỚI", cls: "fx-ribbon-new" }
+  };
+  return meta[fx] || null;
+}
+
 function renderScripts() {
   const q = $("scriptSearchInput").value.trim().toLowerCase();
   const sort = $("sortSelect").value;
@@ -1949,6 +2007,7 @@ function renderScripts() {
   });
 
   list = sortScriptsList(list, sort);
+  const hlMap = computeScriptHighlightMap(scripts);
 
   const grid = $("scriptsGrid");
   if (!list.length) {
@@ -1960,11 +2019,16 @@ function renderScripts() {
 
   grid.innerHTML = list.map((s) => {
     const isFav = favs.includes(s.id);
+    const fx = hlMap.get(s.id) || "";
+    const fxMeta = getHighlightBadgeMeta(fx);
+    const fxCardCls = fxMeta ? `card-fx-${fx}` : "";
+    const fxRibbonHtml = fxMeta ? `<span class="card-fx-ribbon ${fxMeta.cls}">${fxMeta.label}</span>` : "";
     const tags = (s.tags || []).slice(0, 3).map((t) => `<span class="tag">#${esc(t)}</span>`).join("");
     return `
-      <article class="script-card" data-id="${esc(s.id)}">
+      <article class="script-card ${fxCardCls}" data-id="${esc(s.id)}">
         <div class="card-top">
           <div class="badge-row">
+            ${fxRibbonHtml}
             <span class="chip-badge">${esc(s.game)}</span>
             <span class="status-badge ${statusClass(s.status)}">${esc(s.status)}</span>
           </div>
@@ -2414,6 +2478,7 @@ function refreshAdminData() {
   $("setIntroEnabled").checked = Boolean(settings.introEnabled);
   $("setCollabEnabled").checked = Boolean(settings.collabEnabled);
   $("setAutoFill").checked = Boolean(settings.autoFill);
+  if ($("setDefaultSeason")) $("setDefaultSeason").value = settings.defaultSeason || "auto";
 }
 
 function renderAdminScriptTable() {
@@ -2454,6 +2519,7 @@ function loadScriptIntoForm(id) {
   $("sfVersion").value = s.version || "v1.0";
   $("sfStatus").value = s.status || "Hoạt động";
   $("sfTags").value = (s.tags || []).join(", ");
+  if ($("sfHighlight")) $("sfHighlight").value = s.highlight || "auto";
   $("sfDesc").value = s.description;
   $("sfNotes").value = s.notes || "";
   $("sfCode").value = s.code;
@@ -2466,6 +2532,7 @@ function resetScriptForm() {
   $("scriptForm").reset();
   $("sfId").value = "";
   $("sfVersion").value = "v1.0";
+  if ($("sfHighlight")) $("sfHighlight").value = "auto";
   $("sfSubmitBtn").textContent = "Đăng Script";
   $("sfCancelEditBtn").classList.add("hidden");
 }
@@ -3142,12 +3209,61 @@ function playTrackFromSearch(idx) {
 }
 
 /* ===== PHÁT NHẠC (CHẠY LIÊN TỤC KỂ CẢ KHI CHUYỂN TAB KHÁC) ===== */
+function hasBlockingOverlayAboveTogether() {
+  const ids = [
+    "fxPanelModal", "wifiInviteModal", "adminKickModal", "adminChatModal",
+    "authModal", "scriptModal", "welcomeNoticeModal",
+    "kickOverlay", "forceReloadOverlay", "banOverlay", "pairingFxOverlay"
+  ];
+  return ids.some((id) => {
+    const el = $(id);
+    return el && !el.classList.contains("hidden");
+  });
+}
+
 function updateYtBoxVisibility() {
   const box = $("mwYtContainer");
   const slot = $("mwYtSlot");
   if (!box) return;
   box.classList.remove("hidden");
 
+  // Ưu tiên 1: Dock khung YouTube vào chế độ Xem chung màn hình YouTube trong phòng Voice
+  const tgModal = $("togetherModal");
+  const tgSlot = $("tgVideoSlot");
+  const tgModalOpen = Boolean(tgRoomCode && tgModal && !tgModal.classList.contains("hidden"));
+  const tgTabAllowsVideo = window.innerWidth > 820 || tgMobileRoomTab === "video";
+  const shouldShowInTogether = Boolean(
+    typeof tgWatchTogetherOpen !== "undefined" &&
+    tgWatchTogetherOpen &&
+    tgModalOpen &&
+    tgTabAllowsVideo &&
+    tgSlot &&
+    activePlayMode === "iframe" &&
+    !hasBlockingOverlayAboveTogether()
+  );
+
+  const emptyHint = $("tgVideoEmptyHint");
+  if (emptyHint) {
+    emptyHint.classList.toggle("hidden", shouldShowInTogether || (activePlayMode === "iframe" && Boolean(queue[queueIndex]?.id)));
+  }
+
+  if (shouldShowInTogether) {
+    const r = tgSlot.getBoundingClientRect();
+    if (r.width >= 40 && r.height >= 40) {
+      if (slot) slot.classList.add("hidden");
+      box.classList.remove("yt-bg-hidden", "yt-floating-visible");
+      box.classList.add("yt-together-visible");
+      box.style.left = `${Math.round(r.left)}px`;
+      box.style.top = `${Math.round(r.top)}px`;
+      box.style.width = `${Math.round(r.width)}px`;
+      box.style.height = `${Math.round(r.height)}px`;
+      return;
+    }
+  }
+
+  box.classList.remove("yt-together-visible");
+
+  // Ưu tiên 2: Hiển thị ở widget nhạc nổi góc dưới trái
   const widgetOpen = !$("musicWidget").classList.contains("hidden");
   const fullOpen = !$("mwFull").classList.contains("hidden");
   const playerTabOpen = !$("mwPanePlayer").classList.contains("hidden");
@@ -3288,10 +3404,11 @@ function startYtProgressWatchdog() {
   }, 800);
 }
 
-async function loadAndPlayTrack(track, fromTogetherSync = false) {
+async function loadAndPlayTrack(track, fromTogetherSync = false, forceIframe = false) {
   if (!track) return;
+  const wantVideoIframe = Boolean(forceIframe || (typeof tgWatchTogetherOpen !== "undefined" && tgWatchTogetherOpen && tgRoomCode));
   if (!fromTogetherSync && typeof togetherNotifyTrackChange === "function") {
-    togetherNotifyTrackChange(track, 0, true);
+    togetherNotifyTrackChange(track, 0, true, wantVideoIframe ? "video" : undefined);
   }
   const myPlaySeq = ++playSeq;
   wantsPlaying = true;
@@ -3314,7 +3431,7 @@ async function loadAndPlayTrack(track, fromTogetherSync = false) {
   }
 
   const cachedAudio = audioStreamCache.get(track.id);
-  const preferDirectIframe = document.hidden && ytPlayer && ytPlayerReady && !cachedAudio;
+  const preferDirectIframe = wantVideoIframe || (document.hidden && ytPlayer && ytPlayerReady && !cachedAudio);
 
   let resolved = null;
   if (!preferDirectIframe) {
@@ -3781,6 +3898,7 @@ function bindEvents() {
       version: $("sfVersion").value.trim() || "v1.0",
       status: $("sfStatus").value,
       tags,
+      highlight: $("sfHighlight") ? $("sfHighlight").value : "auto",
       description: $("sfDesc").value.trim(),
       notes: $("sfNotes").value.trim(),
       code: $("sfCode").value
@@ -3871,11 +3989,13 @@ function bindEvents() {
       announcement: $("setAnnouncement").value.trim(),
       introEnabled: $("setIntroEnabled").checked,
       collabEnabled: $("setCollabEnabled").checked,
-      autoFill: $("setAutoFill").checked
+      autoFill: $("setAutoFill").checked,
+      defaultSeason: $("setDefaultSeason") ? $("setDefaultSeason").value : "auto"
     };
     instanceCooldown.clear();
     writeLS(STORAGE.SETTINGS, settings);
     applyBranding();
+    if (typeof applySeasonalFx === "function") applySeasonalFx();
     $("mwAutoFillBtn").checked = Boolean(settings.autoFill);
     toast("Đã lưu cài đặt!");
   });
@@ -5933,7 +6053,11 @@ let tgWifiHash = null;
 let tgWifiPeers = [];
 let tgWifiFilter = "all"; // "all" | "mobile" | "desktop"
 let tgMobileLobbyTab = "code"; // "code" | "wifi"
-let tgMobileRoomTab = "voice"; // "voice" | "chat"
+let tgMobileRoomTab = "voice"; // "video" | "voice" | "chat"
+let tgWatchTogetherOpen = false;
+let tgVideoExpanded = false;
+let tgVideoSlotObserver = null;
+let tgYtDockRaf = 0;
 let tgPendingInvite = null;
 let tgHandledInviteIds = new Set();
 
@@ -6249,11 +6373,16 @@ function switchTogetherLobbyTab(tab) {
 }
 
 function switchTogetherRoomTab(tab) {
-  tgMobileRoomTab = tab === "chat" ? "chat" : "voice";
+  const valid = tab === "chat" ? "chat" : tab === "video" ? "video" : "voice";
+  tgMobileRoomTab = valid;
   const view = $("tgRoomView");
   if (view) view.dataset.mobileRoom = tgMobileRoomTab;
+  $("tgMobRoomVideoTab")?.classList.toggle("active", tgMobileRoomTab === "video");
   $("tgMobRoomVoiceTab")?.classList.toggle("active", tgMobileRoomTab === "voice");
   $("tgMobRoomChatTab")?.classList.toggle("active", tgMobileRoomTab === "chat");
+  if (tgMobileRoomTab === "video" && tgRoomCode && !tgWatchTogetherOpen) {
+    setWatchTogetherMode(true, false);
+  }
   if (tgMobileRoomTab === "chat") {
     tgMobileChatUnread = 0;
     updateMobileRoomChatBadge();
@@ -6262,6 +6391,7 @@ function switchTogetherRoomTab(tab) {
       requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
     }
   }
+  scheduleYtDockUpdate();
 }
 
 function updateMobileRoomChatBadge() {
@@ -6833,6 +6963,7 @@ async function enterTogetherRoom(code, isCreator = false) {
   $("tgLobbyWrap")?.classList.add("hidden");
   $("tgRoomView")?.classList.remove("hidden");
   switchTogetherRoomTab("voice");
+  updateWatchTogetherUI();
   $("tgRoomCodeText").textContent = code;
   $("tgPillCode").textContent = code;
   $("navTogetherBtn")?.classList.add("in-room");
@@ -6864,7 +6995,11 @@ async function leaveTogetherRoom(silent = false) {
   tgLastAppliedSig = "";
   tgMusicAutoplayBlocked = false;
   tgVoiceAutoplayBlocked = false;
+  tgWatchTogetherOpen = false;
+  tgVideoExpanded = false;
+  updateWatchTogetherUI();
   tgUpdateAudioUnlockBanners();
+  updateYtBoxVisibility();
 
   $("tgRoomView")?.classList.add("hidden");
   $("tgLobbyWrap")?.classList.remove("hidden");
@@ -6963,24 +7098,26 @@ async function publishRoomPlayback(partial) {
     track: curTrack,
     isPlaying: partial.isPlaying !== undefined ? Boolean(partial.isPlaying) : Boolean(wantsPlaying),
     position: partial.position !== undefined ? Number(partial.position) : getCurrentPlayerPositionSec(),
+    watchMode: partial.watchMode || (tgWatchTogetherOpen ? "video" : (tgRoomData?.playback?.watchMode || "audio")),
     updatedAt: { ".sv": "timestamp" },
     updatedBy: myDeviceId,
     updatedByName: tgMyDisplayName(),
     seq: prevSeq + 1
   };
-  tgLastAppliedSig = `${payload.seq}:${payload.track?.id || ""}:${payload.isPlaying}`;
+  tgLastAppliedSig = `${payload.seq}:${payload.track?.id || ""}:${payload.isPlaying}:${payload.watchMode}`;
   try {
     const pbRes = await fbDbRequest(`listen_rooms/${tgRoomCode}/playback`, { method: "PUT", body: payload }, false);
     tgUpdateServerOffset(pbRes?.updatedAt);
   } catch {}
 }
 
-function togetherNotifyTrackChange(track, position = 0, isPlaying = true) {
+function togetherNotifyTrackChange(track, position = 0, isPlaying = true, watchMode = undefined) {
   if (!tgRoomCode || tgApplyingSync) return;
   if (!tgCanControlMusic()) {
     toast("Chủ phòng đang khóa quyền đổi bài của thành viên.");
     return;
   }
+  const mode = watchMode || (tgWatchTogetherOpen ? "video" : "audio");
   publishRoomPlayback({
     track: {
       id: track.id,
@@ -6990,9 +7127,11 @@ function togetherNotifyTrackChange(track, position = 0, isPlaying = true) {
       duration: Number(track.duration || 0)
     },
     position,
-    isPlaying
+    isPlaying,
+    watchMode: mode
   });
-  postRoomSystemMessage(`🎵 ${tgMyDisplayName()} đã phát bài: ${track.title || "Bài hát mới"}`);
+  const verb = mode === "video" ? "📺" : "🎵";
+  postRoomSystemMessage(`${verb} ${tgMyDisplayName()} đã phát: ${track.title || "Nội dung mới"}`);
 }
 
 function togetherNotifyPlayState(isPlaying) {
@@ -7010,9 +7149,20 @@ function togetherNotifySeek(sec) {
 
 async function applyRemotePlayback(pb, force = false) {
   if (!pb || !pb.track || !pb.track.id) return;
-  const sig = `${pb.seq || 0}:${pb.track.id}:${pb.isPlaying}:${Math.round(Number(pb.position || 0))}`;
+  const remoteWatchMode = pb.watchMode === "video" ? "video" : "audio";
+  const sig = `${pb.seq || 0}:${pb.track.id}:${pb.isPlaying}:${Math.round(Number(pb.position || 0))}:${remoteWatchMode}`;
   if (!force && pb.updatedBy === myDeviceId && sig === tgLastAppliedSig) return;
   if (!force && sig === tgLastAppliedSig) return;
+
+  // Nếu phòng chuyển sang chế độ Xem chung YouTube, tự mở sân khấu video cho mọi người
+  if (remoteWatchMode === "video" && !tgWatchTogetherOpen && pb.updatedBy !== myDeviceId) {
+    tgWatchTogetherOpen = true;
+    if (window.innerWidth <= 820) switchTogetherRoomTab("video");
+    updateWatchTogetherUI();
+    toast("📺 Phòng đã bật chế độ Xem chung màn hình YouTube!");
+  } else if (remoteWatchMode === "video" && tgWatchTogetherOpen) {
+    updateWatchTogetherUI();
+  }
 
   tgLastAppliedSig = sig;
   tgApplyingSync = true;
@@ -7025,8 +7175,9 @@ async function applyRemotePlayback(pb, force = false) {
       return Math.max(0, Number(pb.position || 0) + elapsed);
     };
     const expectedPos = calcExpectedPos();
+    const needUpgradeToIframe = (tgWatchTogetherOpen || remoteWatchMode === "video") && activePlayMode !== "iframe";
 
-    if (currentId !== pb.track.id || (force && !tgIsLocallyActuallyPlaying() && pb.isPlaying && activePlayMode !== "audio" && activePlayMode !== "iframe")) {
+    if (currentId !== pb.track.id || needUpgradeToIframe || (force && !tgIsLocallyActuallyPlaying() && pb.isPlaying && activePlayMode !== "audio" && activePlayMode !== "iframe")) {
       const idx = queue.findIndex((t) => t.id === pb.track.id);
       if (idx >= 0) {
         queueIndex = idx;
@@ -7035,7 +7186,8 @@ async function applyRemotePlayback(pb, force = false) {
         queueIndex = 0;
         writeLS(STORAGE.QUEUE, queue);
       }
-      await loadAndPlayTrack(queue[queueIndex], true);
+      await loadAndPlayTrack(queue[queueIndex], true, tgWatchTogetherOpen || remoteWatchMode === "video");
+      scheduleYtDockUpdate();
 
       const syncSeekAfterLoad = () => {
         const target = calcExpectedPos();
@@ -7270,6 +7422,7 @@ function renderTogetherRoomUI() {
   renderTogetherChatMessages();
   renderWifiDevicesUI();
   updateTogetherBadges();
+  updateWatchTogetherUI();
 }
 
 function renderTogetherChatMessages() {
@@ -7978,12 +8131,250 @@ function openTogetherModal() {
   scanSameWifiDevices();
   if (tgRoomCode) {
     renderTogetherRoomUI();
+    updateWatchTogetherUI();
   }
+  scheduleYtDockUpdate();
 }
 
 function closeTogetherModal() {
   $("togetherModal")?.classList.add("hidden");
   updateTogetherBadges();
+  updateYtBoxVisibility();
+}
+
+/* ---------- Watch-Together YouTube Theater ---------- */
+function scheduleYtDockUpdate() {
+  if (tgYtDockRaf) cancelAnimationFrame(tgYtDockRaf);
+  tgYtDockRaf = requestAnimationFrame(() => {
+    tgYtDockRaf = 0;
+    updateYtBoxVisibility();
+  });
+}
+
+function updateWatchTogetherUI() {
+  const stage = $("tgVideoStage");
+  const view = $("tgRoomView");
+  const toggleBtn = $("tgWatchToggleBtn");
+  const expandBtn = $("tgVideoExpandBtn");
+  const titleEl = $("tgVideoStatusTitle");
+  const viewersEl = $("tgVideoViewerCount");
+
+  if (stage) {
+    stage.classList.toggle("hidden", !tgWatchTogetherOpen && window.innerWidth > 820);
+    stage.classList.toggle("is-expanded", tgWatchTogetherOpen && tgVideoExpanded);
+  }
+  if (view) {
+    view.classList.toggle("has-video", tgWatchTogetherOpen);
+    view.classList.toggle("video-expanded", tgWatchTogetherOpen && tgVideoExpanded);
+  }
+  if (toggleBtn) {
+    toggleBtn.classList.toggle("active", tgWatchTogetherOpen);
+    toggleBtn.textContent = tgWatchTogetherOpen ? "📺 Đang xem" : "📺 Xem chung";
+  }
+  if (expandBtn) {
+    expandBtn.textContent = tgVideoExpanded ? "↙ Thu nhỏ" : "⛶ Rạp phim";
+  }
+
+  const curTrack = queue[queueIndex] || tgRoomData?.playback?.track || null;
+  if (titleEl) {
+    titleEl.textContent = curTrack?.title ? `📺 ${curTrack.title}` : "📺 Xem chung YouTube";
+  }
+  if (viewersEl && tgRoomCode) {
+    const cnt = Math.max(1, getActiveRoomMembers().length);
+    viewersEl.textContent = `• Đồng bộ ${cnt} người`;
+  }
+  scheduleYtDockUpdate();
+}
+
+async function setWatchTogetherMode(enable, broadcast = true) {
+  tgWatchTogetherOpen = Boolean(enable);
+  if (!tgWatchTogetherOpen) {
+    tgVideoExpanded = false;
+    if (tgMobileRoomTab === "video" && window.innerWidth <= 820) {
+      switchTogetherRoomTab("voice");
+    }
+    updateWatchTogetherUI();
+    if (broadcast && tgRoomCode && tgCanControlMusic()) {
+      publishRoomPlayback({ watchMode: "audio", position: getCurrentPlayerPositionSec(), isPlaying: wantsPlaying });
+      postRoomSystemMessage(`🎧 ${tgMyDisplayName()} đã chuyển về chế độ Chỉ nghe nhạc.`);
+    }
+    return;
+  }
+
+  if (window.innerWidth <= 820) {
+    switchTogetherRoomTab("video");
+  }
+  updateWatchTogetherUI();
+
+  // Nếu có bài hát đang phát dạng audio-only, nâng cấp ngay sang YouTube Video iframe đúng giây hiện tại!
+  const curTrack = queue[queueIndex] || tgRoomData?.playback?.track || null;
+  if (curTrack && curTrack.id) {
+    const curSec = getCurrentPlayerPositionSec();
+    if (activePlayMode !== "iframe") {
+      const idx = queue.findIndex((t) => t.id === curTrack.id);
+      if (idx >= 0) queueIndex = idx;
+      else {
+        queue.unshift(curTrack);
+        queueIndex = 0;
+        writeLS(STORAGE.QUEUE, queue);
+      }
+      await loadAndPlayTrack(queue[queueIndex], true, true);
+      if (curSec > 1.5) setTimeout(() => seekLocalPlayerTo(curSec), 850);
+    }
+    if (broadcast && tgRoomCode && tgCanControlMusic()) {
+      publishRoomPlayback({ watchMode: "video", position: curSec, isPlaying: wantsPlaying || true });
+      postRoomSystemMessage(`📺 ${tgMyDisplayName()} đã bật Xem chung màn hình YouTube!`);
+    }
+  } else if (broadcast && tgRoomCode && tgCanControlMusic()) {
+    publishRoomPlayback({ watchMode: "video", isPlaying: false, position: 0 });
+  }
+  scheduleYtDockUpdate();
+  setTimeout(scheduleYtDockUpdate, 280);
+}
+
+async function searchYouTubeQuickForTogether(query) {
+  const q = String(query || "").trim();
+  const resBox = $("tgYtQuickResults");
+  if (!q || !resBox) return;
+
+  // Nếu là link YouTube trực tiếp -> phát & xem chung ngay!
+  const directId = extractYouTubeId(q);
+  if (directId) {
+    resBox.classList.add("hidden");
+    resBox.innerHTML = "";
+    const btn = $("tgYtQuickBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const meta = await fetchVideoMetaOembed(directId).catch(() => null);
+      const track = {
+        id: directId,
+        title: meta?.title || `YouTube (${directId})`,
+        author: meta?.author || "YouTube",
+        thumb: `https://i.ytimg.com/vi/${directId}/hqdefault.jpg`,
+        duration: 0
+      };
+      await playVideoInWatchTogether(track);
+      if ($("tgYtQuickInput")) $("tgYtQuickInput").value = "";
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+    return;
+  }
+
+  resBox.classList.remove("hidden");
+  resBox.innerHTML = `<div class="muted small" style="padding:8px;">⏳ Đang tìm video YouTube cho "${esc(q)}"...</div>`;
+
+  let items = [];
+  // Ưu tiên YouTube Data API v3 nếu admin có gắn key
+  if (settings.ytApiKey) {
+    try {
+      const url = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=6&q=${encodeURIComponent(q)}&key=${encodeURIComponent(settings.ytApiKey)}`;
+      const data = await fetchJsonTimeout(url, 6000);
+      if (Array.isArray(data?.items)) {
+        items = data.items.map((it) => ({
+          id: it.id?.videoId,
+          title: it.snippet?.title || "YouTube",
+          author: it.snippet?.channelTitle || "YouTube",
+          thumb: it.snippet?.thumbnails?.medium?.url || `https://i.ytimg.com/vi/${it.id?.videoId}/hqdefault.jpg`,
+          duration: 0
+        })).filter((x) => x.id);
+      }
+    } catch {}
+  }
+
+  // Fallback Piped / Invidious nhanh
+  if (!items.length) {
+    const pipedPool = getRotatedPool(settings.pipedInstances || DEFAULT_PIPED);
+    try {
+      const hit = await racePool(pipedPool, async (base) => {
+        const clean = base.replace(/\/+$/, "");
+        const data = await fetchJsonTimeout(`${clean}/search?q=${encodeURIComponent(q)}&filter=videos`, 5500);
+        const raw = Array.isArray(data?.items) ? data.items : [];
+        const mapped = raw.map((it) => {
+          const vid = extractYouTubeId(it.url || "");
+          return vid ? {
+            id: vid,
+            title: it.title || "YouTube",
+            author: it.uploaderName || "YouTube",
+            thumb: it.thumbnail || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+            duration: Number(it.duration) || 0
+          } : null;
+        }).filter(Boolean).slice(0, 6);
+        if (!mapped.length) throw new Error("empty");
+        return mapped;
+      }, 3);
+      if (Array.isArray(hit)) items = hit;
+    } catch {}
+  }
+
+  if (!items.length) {
+    const invPool = getRotatedPool(settings.invidiousInstances || DEFAULT_INVIDIOUS);
+    try {
+      const hit = await racePool(invPool, async (base) => {
+        const clean = base.replace(/\/+$/, "");
+        const data = await fetchJsonTimeout(`${clean}/api/v1/search?q=${encodeURIComponent(q)}&type=video`, 5500);
+        const raw = Array.isArray(data) ? data : [];
+        const mapped = raw.map((it) => it.videoId ? {
+          id: it.videoId,
+          title: it.title || "YouTube",
+          author: it.author || "YouTube",
+          thumb: `https://i.ytimg.com/vi/${it.videoId}/hqdefault.jpg`,
+          duration: Number(it.lengthSeconds) || 0
+        } : null).filter(Boolean).slice(0, 6);
+        if (!mapped.length) throw new Error("empty");
+        return mapped;
+      }, 3);
+      if (Array.isArray(hit)) items = hit;
+    } catch {}
+  }
+
+  if (!items.length) {
+    resBox.innerHTML = `<div class="muted small" style="padding:8px;">Không tìm được video tự động — bạn có thể dán trực tiếp link YouTube (youtu.be/... hoặc youtube.com/watch?v=...).</div>`;
+    return;
+  }
+
+  resBox.innerHTML = items.map((it, idx) => `
+    <button class="tg-yt-res-item" data-tg-vid-idx="${idx}" type="button">
+      <img src="${safeUrl(it.thumb)}" alt="" loading="lazy" />
+      <div class="tg-yt-res-meta">
+        <div class="tg-yt-res-title">${esc(it.title)}</div>
+        <div class="tg-yt-res-sub">${esc(it.author)}${it.duration ? ` • ${fmtTime(it.duration)}` : ""}</div>
+      </div>
+    </button>
+  `).join("");
+  resBox.querySelectorAll("[data-tg-vid-idx]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const track = items[Number(el.dataset.tgVidIdx)];
+      if (!track) return;
+      resBox.classList.add("hidden");
+      resBox.innerHTML = "";
+      playVideoInWatchTogether(track);
+    });
+  });
+}
+
+async function playVideoInWatchTogether(track) {
+  if (!track || !track.id) return;
+  if (tgRoomCode && !tgCanControlMusic()) {
+    toast("Chủ phòng đang khóa quyền đổi video của thành viên.");
+    return;
+  }
+  tgUnlockAudioForIOS();
+  tgWatchTogetherOpen = true;
+  if (window.innerWidth <= 820) switchTogetherRoomTab("video");
+
+  const idx = queue.findIndex((t) => t.id === track.id);
+  if (idx >= 0) queueIndex = idx;
+  else {
+    queue.unshift(track);
+    queueIndex = 0;
+    writeLS(STORAGE.QUEUE, queue);
+  }
+  updateWatchTogetherUI();
+  await loadAndPlayTrack(queue[queueIndex], false, true);
+  toast(`📺 Đang phát xem chung: ${track.title}`);
+  scheduleYtDockUpdate();
+  setTimeout(scheduleYtDockUpdate, 300);
 }
 
 function bindTogetherOtpInputs() {
@@ -8027,11 +8418,40 @@ function initListenTogetherSystem() {
   renderMyDeviceStrip("ready");
   bindTogetherOtpInputs();
 
-  // Cập nhật thông số kích thước khi xoay ngang/dọc điện thoại
+  // Cập nhật thông số kích thước & vị trí khung YouTube Xem chung khi xoay ngang/dọc điện thoại
   window.addEventListener("resize", () => {
     if (!$("togetherModal")?.classList.contains("hidden")) {
       renderMyDeviceStrip();
+      updateWatchTogetherUI();
+      scheduleYtDockUpdate();
     }
+  });
+  window.addEventListener("scroll", scheduleYtDockUpdate, { passive: true });
+  $("tgRoomView")?.addEventListener("scroll", scheduleYtDockUpdate, { passive: true });
+  $("tgVideoStage")?.addEventListener("scroll", scheduleYtDockUpdate, { passive: true });
+  if (typeof ResizeObserver !== "undefined" && $("tgVideoSlot")) {
+    tgVideoSlotObserver = new ResizeObserver(scheduleYtDockUpdate);
+    tgVideoSlotObserver.observe($("tgVideoSlot"));
+  }
+
+  // Nút & form Xem chung màn hình YouTube trong phòng Voice
+  $("tgWatchToggleBtn")?.addEventListener("click", () => {
+    tgUnlockAudioForIOS();
+    setWatchTogetherMode(!tgWatchTogetherOpen, true);
+  });
+  $("tgVideoHideBtn")?.addEventListener("click", () => {
+    setWatchTogetherMode(false, false);
+  });
+  $("tgVideoExpandBtn")?.addEventListener("click", () => {
+    tgVideoExpanded = !tgVideoExpanded;
+    updateWatchTogetherUI();
+    setTimeout(scheduleYtDockUpdate, 180);
+  });
+  $("tgYtQuickForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const val = $("tgYtQuickInput")?.value.trim();
+    if (!val) return;
+    searchYouTubeQuickForTogether(val);
   });
 
   // Tab mobile Lobby (Mã 6 số / Cùng Wi-Fi)
@@ -8258,10 +8678,583 @@ function initListenTogetherSystem() {
   });
 }
 
+/* =====================================================================
+   HỆ THỐNG HIỆU ỨNG TRANG CHỦ (NOEL, TẾT, TRUNG THU, 4 MÙA, HALLOWEEN, SAO BĂNG)
+   ===================================================================== */
+const SEASON_META = {
+  auto: { name: "Tự động", icon: "🗓️", desc: "Theo tháng" },
+  none: { name: "Tắt hiệu ứng", icon: "🚫", desc: "Tối giản" },
+  noel: { name: "Noel / Giáng Sinh", icon: "🎄", desc: "Tuyết rơi & đèn nháy" },
+  tet: { name: "Tết Nguyên Đán", icon: "🧧", desc: "Hoa mai, đào & đèn lồng" },
+  midautumn: { name: "Tết Trung Thu", icon: "🏮", desc: "Trăng rằm & đèn lồng" },
+  spring: { name: "Mùa Xuân", icon: "🌸", desc: "Hoa anh đào bay" },
+  summer: { name: "Mùa Hè / Hạ", icon: "☀️", desc: "Nắng vàng & bong bóng" },
+  autumn: { name: "Mùa Thu", icon: "🍂", desc: "Lá phong rơi" },
+  winter: { name: "Mùa Đông", icon: "❄️", desc: "Tuyết & băng giá" },
+  halloween: { name: "Halloween", icon: "🎃", desc: "Dơi & đốm ma trơi" },
+  meteor: { name: "Mưa Sao Băng", icon: "🌠", desc: "Sao băng neon" }
+};
+
+const FX_DEFAULTS = {
+  enabled: true,
+  season: "auto", // auto | none | noel | tet | midautumn | spring | summer | autumn | winter | halloween | meteor
+  density: 1.0,
+  speed: 1.0,
+  themeTint: true,
+  decor: true,
+  cardFx: true
+};
+
+let fxPrefs = { ...FX_DEFAULTS };
+let fxRafId = 0;
+let fxParticles = [];
+let fxMeteors = [];
+let fxActiveTheme = "none";
+let fxResizeTimer = null;
+
+function resolveAutoSeason(date = new Date()) {
+  const m = date.getMonth(); // 0..11
+  if (m === 11) return "noel";
+  if (m === 0) return "tet";
+  if (m === 1 || m === 2) return "spring";
+  if (m >= 3 && m <= 6) return "summer";
+  if (m === 7) return "autumn";
+  if (m === 8) return "midautumn";
+  if (m === 9) return "halloween";
+  return "winter";
+}
+
+function getEffectiveSeason() {
+  const chosen = fxPrefs.season || settings.defaultSeason || "auto";
+  if (chosen === "auto") return resolveAutoSeason();
+  return SEASON_META[chosen] ? chosen : "none";
+}
+
+function saveFxPrefs() {
+  writeLS(STORAGE.FX_PREFS, fxPrefs);
+}
+
+function loadFxPrefs() {
+  const saved = readLS(STORAGE.FX_PREFS, null);
+  if (saved && typeof saved === "object") {
+    fxPrefs = { ...FX_DEFAULTS, ...saved };
+  } else {
+    fxPrefs = { ...FX_DEFAULTS, season: settings.defaultSeason || "auto" };
+  }
+  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!saved && prefersReduced) {
+    fxPrefs.enabled = false;
+  }
+}
+
+function stopSeasonCanvas() {
+  if (fxRafId) {
+    cancelAnimationFrame(fxRafId);
+    fxRafId = 0;
+  }
+  const canvas = $("seasonFxCanvas");
+  if (canvas) {
+    const ctx = canvas.getContext("2d");
+    if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    canvas.classList.add("hidden");
+  }
+  fxParticles = [];
+  fxMeteors = [];
+}
+
+function renderSeasonDecor(theme) {
+  const layer = $("seasonDecorLayer");
+  if (!layer) return;
+  if (!fxPrefs.decor || theme === "none") {
+    layer.innerHTML = "";
+    layer.classList.add("hidden");
+    return;
+  }
+  let html = "";
+  if (theme === "noel") {
+    const colors = ["#ef4444", "#22c55e", "#facc15", "#38bdf8", "#f472b6", "#fb923c"];
+    const count = window.innerWidth <= 640 ? 12 : 22;
+    const bulbs = Array.from({ length: count }, (_, i) => {
+      const c = colors[i % colors.length];
+      const dur = (1.6 + (i % 4) * 0.45).toFixed(2);
+      const delay = ((i % 5) * 0.35).toFixed(2);
+      return `<span class="season-light-bulb" style="--bulb-color:${c};--bulb-dur:${dur}s;--bulb-delay:-${delay}s;"></span>`;
+    }).join("");
+    html = `<div class="season-lights">${bulbs}</div>`;
+  } else if (theme === "tet") {
+    html = `
+      <span class="season-lantern" style="left:14px;--sway-dur:3.8s;">🏮</span>
+      <span class="season-lantern" style="right:14px;--sway-dur:4.4s;--sway-delay:-1.2s;">🏮</span>
+    `;
+  } else if (theme === "midautumn") {
+    html = `
+      <div class="season-moon"></div>
+      <span class="season-lantern" style="left:18px;--sway-dur:4.5s;">🏮</span>
+      <span class="season-lantern" style="left:82px;top:62px;font-size:1.45rem;--sway-dur:3.6s;--sway-delay:-1.5s;">🏮</span>
+    `;
+  } else if (theme === "summer") {
+    html = `<div class="season-sun-glow"></div>`;
+  } else if (theme === "winter") {
+    html = `<div class="season-frost-edge"></div>`;
+  } else if (theme === "halloween") {
+    html = `
+      <span class="season-lantern" style="left:16px;--sway-dur:4.2s;">🎃</span>
+      <span class="season-lantern" style="right:16px;--sway-dur:3.9s;--sway-delay:-0.9s;">🎃</span>
+    `;
+  }
+
+  layer.innerHTML = html;
+  layer.classList.toggle("hidden", !html);
+}
+
+function createSeasonParticle(theme, w, h, randomY = true) {
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const p = {
+    x: rand(0, w),
+    y: randomY ? rand(0, h) : rand(-60, -10),
+    r: rand(2, 6),
+    vx: rand(-0.45, 0.45),
+    vy: rand(0.6, 1.8),
+    rot: rand(0, Math.PI * 2),
+    vrot: rand(-0.025, 0.025),
+    phase: rand(0, Math.PI * 2),
+    alpha: rand(0.45, 0.95),
+    kind: 0,
+    color: "#ffffff"
+  };
+
+  if (theme === "noel" || theme === "winter") {
+    p.r = theme === "winter" ? rand(1.6, 4.8) : rand(2, 6.2);
+    p.vy = rand(0.55, 1.75);
+    p.vx = rand(-0.35, 0.5);
+    p.kind = Math.random() < 0.28 ? 1 : 0; // 1: crystal snowflake
+    p.color = theme === "winter" ? (Math.random() < 0.5 ? "#e0f2fe" : "#bae6fd") : "#ffffff";
+  } else if (theme === "tet") {
+    const pick = Math.random();
+    if (pick < 0.48) {
+      p.kind = 2; // Hoa mai (vàng)
+      p.color = Math.random() < 0.5 ? "#fde047" : "#facc15";
+      p.r = rand(4.5, 8.5);
+    } else if (pick < 0.86) {
+      p.kind = 2; // Hoa đào (hồng)
+      p.color = Math.random() < 0.5 ? "#fda4af" : "#f472b6";
+      p.r = rand(4.5, 8.5);
+    } else {
+      p.kind = 3; // Kim tuyến lấp lánh
+      p.color = Math.random() < 0.5 ? "#fef08a" : "#fb7185";
+      p.r = rand(2, 4);
+    }
+    p.vy = rand(0.55, 1.5);
+    p.vx = rand(-0.6, 0.8);
+  } else if (theme === "spring") {
+    p.kind = 4; // Cánh hoa anh đào
+    p.color = ["#fbcfe8", "#f9a8d4", "#f472b6", "#ffe4e6"][Math.floor(Math.random() * 4)];
+    p.r = rand(4.5, 8.5);
+    p.vx = rand(0.25, 1.0);
+    p.vy = rand(0.55, 1.35);
+  } else if (theme === "autumn") {
+    p.kind = 5; // Lá phong / lá thu
+    p.color = ["#f97316", "#ea580c", "#ef4444", "#f59e0b", "#d97706"][Math.floor(Math.random() * 5)];
+    p.r = rand(6, 11);
+    p.vx = rand(-0.4, 0.9);
+    p.vy = rand(0.65, 1.55);
+  } else if (theme === "summer") {
+    p.y = randomY ? rand(0, h) : h + rand(10, 60);
+    if (Math.random() < 0.55) {
+      p.kind = 6; // Bong bóng biển bay lên
+      p.color = "rgba(186, 230, 253, 0.7)";
+      p.r = rand(5, 14);
+      p.vy = -rand(0.45, 1.15);
+    } else {
+      p.kind = 3; // Hạt nắng vàng lơ lửng
+      p.color = "#fde047";
+      p.r = rand(1.8, 3.6);
+      p.vy = -rand(0.18, 0.55);
+    }
+    p.vx = rand(-0.35, 0.35);
+  } else if (theme === "midautumn") {
+    if (Math.random() < 0.24) {
+      p.kind = 7; // Đèn lồng bay lên
+      p.y = randomY ? rand(h * 0.2, h) : h + rand(20, 90);
+      p.r = rand(8, 15);
+      p.vy = -rand(0.35, 0.85);
+      p.vx = rand(-0.22, 0.22);
+      p.color = Math.random() < 0.5 ? "#fb923c" : "#fbbf24";
+    } else {
+      p.kind = 3; // Sao trời lấp lánh
+      p.r = rand(1.2, 3.1);
+      p.vy = 0;
+      p.vx = 0;
+      p.color = Math.random() < 0.6 ? "#fef08a" : "#ffffff";
+      p.alpha = rand(0.25, 0.9);
+    }
+  } else if (theme === "halloween") {
+    if (Math.random() < 0.26) {
+      p.kind = 8; // Dơi bay ngang
+      p.x = randomY ? rand(0, w) : -30;
+      p.y = rand(h * 0.08, h * 0.72);
+      p.r = rand(8, 14);
+      p.vx = rand(1.1, 2.5);
+      p.vy = rand(-0.25, 0.25);
+      p.color = "#1f1230";
+    } else {
+      p.kind = 3; // Đốm ma trơi tím/cam
+      p.color = Math.random() < 0.5 ? "#c084fc" : "#fb923c";
+      p.r = rand(2.5, 5.5);
+      p.vy = -rand(0.25, 0.75);
+      p.vx = rand(-0.35, 0.35);
+    }
+  } else if (theme === "meteor") {
+    p.kind = 3; // Sao đêm lấp lánh
+    p.r = rand(0.9, 2.4);
+    p.vx = 0;
+    p.vy = 0;
+    p.color = Math.random() < 0.5 ? "#e0f2fe" : "#c7d2fe";
+    p.alpha = rand(0.2, 0.85);
+  }
+  return p;
+}
+
+function drawSeasonParticle(ctx, p, timeSec) {
+  ctx.save();
+  ctx.globalAlpha = p.alpha;
+  if (p.kind === 0) {
+    // Tuyết tròn mềm
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.kind === 1) {
+    // Bông tuyết 6 cánh
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rot);
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = 1.25;
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -p.r * 1.45);
+      ctx.stroke();
+      ctx.rotate(Math.PI / 3);
+    }
+  } else if (p.kind === 2) {
+    // Hoa mai / Hoa đào 5 cánh
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rot);
+    ctx.fillStyle = p.color;
+    for (let i = 0; i < 5; i++) {
+      ctx.beginPath();
+      ctx.ellipse(0, -p.r * 0.62, p.r * 0.42, p.r * 0.62, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.rotate((Math.PI * 2) / 5);
+    }
+    ctx.fillStyle = "#fef9c3";
+    ctx.beginPath();
+    ctx.arc(0, 0, p.r * 0.25, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.kind === 3) {
+    // Đốm sáng / sao lấp lánh
+    const twinkle = 0.55 + 0.45 * Math.sin(timeSec * 2.4 + p.phase);
+    ctx.globalAlpha = p.alpha * twinkle;
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.kind === 4) {
+    // Cánh hoa anh đào
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rot);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, p.r * 0.95, p.r * 0.48, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.kind === 5) {
+    // Lá thu / lá phong
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rot);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.moveTo(0, -p.r);
+    ctx.quadraticCurveTo(p.r * 0.95, -p.r * 0.1, 0, p.r);
+    ctx.quadraticCurveTo(-p.r * 0.95, -p.r * 0.1, 0, -p.r);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.28)";
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -p.r * 0.65);
+    ctx.lineTo(0, p.r * 0.9);
+    ctx.stroke();
+  } else if (p.kind === 6) {
+    // Bong bóng mùa hè
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.45)";
+    ctx.beginPath();
+    ctx.arc(p.x - p.r * 0.32, p.y - p.r * 0.32, Math.max(1.2, p.r * 0.2), 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.kind === 7) {
+    // Đèn lồng Trung Thu bay
+    ctx.translate(p.x, p.y);
+    const sway = Math.sin(timeSec * 1.4 + p.phase) * 0.12;
+    ctx.rotate(sway);
+    ctx.shadowColor = "#fb923c";
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, p.r * 0.72, p.r * 0.9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fef08a";
+    ctx.beginPath();
+    ctx.ellipse(0, p.r * 0.12, p.r * 0.35, p.r * 0.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.kind === 8) {
+    // Dơi Halloween
+    const flap = Math.sin(timeSec * 9 + p.phase) * p.r * 0.5;
+    ctx.translate(p.x, p.y);
+    ctx.fillStyle = "#2e1065";
+    ctx.strokeStyle = "rgba(192,132,252,0.45)";
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(-p.r * 0.8, -p.r * 0.7 + flap, -p.r * 1.6, flap * 0.4);
+    ctx.quadraticCurveTo(-p.r * 0.7, p.r * 0.4, 0, p.r * 0.28);
+    ctx.quadraticCurveTo(p.r * 0.7, p.r * 0.4, p.r * 1.6, flap * 0.4);
+    ctx.quadraticCurveTo(p.r * 0.8, -p.r * 0.7 + flap, 0, 0);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function startSeasonCanvas(theme) {
+  stopSeasonCanvas();
+  if (!fxPrefs.enabled || theme === "none") return;
+
+  const canvas = $("seasonFxCanvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  canvas.classList.remove("hidden");
+
+  const resize = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, window.innerWidth <= 640 ? 1.25 : 1.75);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  resize();
+
+  const isSmall = window.innerWidth <= 640;
+  const baseCount = isSmall ? 26 : 54;
+  const density = Math.max(0.3, Math.min(1.8, Number(fxPrefs.density) || 1));
+  const targetCount = Math.max(10, Math.round(baseCount * density));
+
+  fxParticles = Array.from({ length: targetCount }, () =>
+    createSeasonParticle(theme, window.innerWidth, window.innerHeight, true)
+  );
+  fxMeteors = [];
+
+  const tick = (now) => {
+    if (!fxPrefs.enabled || fxActiveTheme !== theme) return;
+    fxRafId = requestAnimationFrame(tick);
+    if (document.hidden) return;
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const speed = Math.max(0.4, Math.min(2.2, Number(fxPrefs.speed) || 1));
+    const timeSec = now * 0.001;
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Mưa sao băng
+    if (theme === "meteor") {
+      if (Math.random() < 0.045 * density * speed && fxMeteors.length < (isSmall ? 3 : 6)) {
+        fxMeteors.push({
+          x: Math.random() * w * 1.15,
+          y: -20,
+          len: 75 + Math.random() * 95,
+          vx: -(6 + Math.random() * 5) * speed,
+          vy: (4 + Math.random() * 3.5) * speed,
+          life: 1,
+          color: Math.random() < 0.5 ? "#38bdf8" : "#c084fc"
+        });
+      }
+      for (let i = fxMeteors.length - 1; i >= 0; i--) {
+        const m = fxMeteors[i];
+        m.x += m.vx;
+        m.y += m.vy;
+        m.life -= 0.015 * speed;
+        const grad = ctx.createLinearGradient(m.x, m.y, m.x - m.vx * 14, m.y - m.vy * 14);
+        grad.addColorStop(0, m.color);
+        grad.addColorStop(1, "transparent");
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, m.life);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(m.x, m.y);
+        ctx.lineTo(m.x - m.vx * (m.len / 10), m.y - m.vy * (m.len / 10));
+        ctx.stroke();
+        ctx.restore();
+        if (m.life <= 0 || m.x < -120 || m.y > h + 120) fxMeteors.splice(i, 1);
+      }
+    }
+
+    for (let i = 0; i < fxParticles.length; i++) {
+      const p = fxParticles[i];
+      if (p.vx || p.vy) {
+        p.x += (p.vx + Math.sin(timeSec * 0.9 + p.phase) * 0.25) * speed;
+        p.y += p.vy * speed;
+        p.rot += p.vrot * speed;
+      }
+      drawSeasonParticle(ctx, p, timeSec);
+
+      if (p.vy > 0 && p.y > h + 28) Object.assign(p, createSeasonParticle(theme, w, h, false));
+      else if (p.vy < 0 && p.y < -36) Object.assign(p, createSeasonParticle(theme, w, h, false));
+      if (p.x > w + 40) p.x = -25;
+      else if (p.x < -40) p.x = w + 25;
+    }
+  };
+  fxRafId = requestAnimationFrame(tick);
+}
+
+function updateFxPanelUI() {
+  const effective = getEffectiveSeason();
+  const autoRes = resolveAutoSeason();
+  const effMeta = SEASON_META[effective] || SEASON_META.none;
+  const autoMeta = SEASON_META[autoRes] || SEASON_META.noel;
+
+  if ($("navFxIcon")) $("navFxIcon").textContent = fxPrefs.enabled ? effMeta.icon : "✨";
+  if ($("fxAutoSub")) $("fxAutoSub").textContent = `Hiện: ${autoMeta.icon} ${autoMeta.name.split(" ")[0]}`;
+  if ($("fxMasterToggle")) $("fxMasterToggle").checked = Boolean(fxPrefs.enabled);
+  if ($("fxDensityRange")) $("fxDensityRange").value = String(fxPrefs.density);
+  if ($("fxDensityVal")) {
+    const d = Number(fxPrefs.density);
+    $("fxDensityVal").textContent = d <= 0.65 ? "Nhẹ" : d <= 1.25 ? "Vừa" : "Dày";
+  }
+  if ($("fxSpeedRange")) $("fxSpeedRange").value = String(fxPrefs.speed);
+  if ($("fxSpeedVal")) $("fxSpeedVal").textContent = `${Number(fxPrefs.speed).toFixed(1)}x`;
+  if ($("fxThemeTintToggle")) $("fxThemeTintToggle").checked = Boolean(fxPrefs.themeTint);
+  if ($("fxDecorToggle")) $("fxDecorToggle").checked = Boolean(fxPrefs.decor);
+  if ($("fxCardFxToggle")) $("fxCardFxToggle").checked = Boolean(fxPrefs.cardFx);
+
+  document.querySelectorAll("#fxPresetGrid .fx-preset-card").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.season === (fxPrefs.season || "auto"));
+  });
+
+  if ($("fxActiveStatus")) {
+    const modeText = fxPrefs.season === "auto" ? `Tự động → ${effMeta.icon} ${effMeta.name}` : `${effMeta.icon} ${effMeta.name}`;
+    $("fxActiveStatus").textContent = fxPrefs.enabled ? `Đang bật: ${modeText}` : "Đã tắt hiệu ứng rơi";
+  }
+}
+
+function applySeasonalFx() {
+  const effective = getEffectiveSeason();
+  fxActiveTheme = effective;
+
+  if (fxPrefs.themeTint && effective !== "none") {
+    document.body.dataset.seasonTint = effective;
+  } else {
+    delete document.body.dataset.seasonTint;
+  }
+  document.body.classList.toggle("no-card-fx", !fxPrefs.cardFx);
+
+  renderSeasonDecor(effective);
+  startSeasonCanvas(effective);
+  updateFxPanelUI();
+}
+
+function initSeasonalFxSystem() {
+  loadFxPrefs();
+  applySeasonalFx();
+
+  const openPanel = () => {
+    updateFxPanelUI();
+    $("fxPanelModal")?.classList.remove("hidden");
+    updateYtBoxVisibility();
+  };
+  const closePanel = () => {
+    $("fxPanelModal")?.classList.add("hidden");
+    scheduleYtDockUpdate();
+  };
+
+  $("navFxBtn")?.addEventListener("click", openPanel);
+  $("fxCloseBtn")?.addEventListener("click", closePanel);
+  $("fxPanelModal")?.addEventListener("click", (e) => {
+    if (e.target === $("fxPanelModal")) closePanel();
+  });
+
+  $("fxMasterToggle")?.addEventListener("change", (e) => {
+    fxPrefs.enabled = e.target.checked;
+    saveFxPrefs();
+    applySeasonalFx();
+  });
+  document.querySelectorAll("#fxPresetGrid .fx-preset-card").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      fxPrefs.season = btn.dataset.season || "auto";
+      if (fxPrefs.season === "none") fxPrefs.enabled = false;
+      else fxPrefs.enabled = true;
+      saveFxPrefs();
+      applySeasonalFx();
+      const m = SEASON_META[getEffectiveSeason()] || SEASON_META.none;
+      toast(fxPrefs.enabled ? `${m.icon} Đã bật hiệu ứng: ${m.name}` : "Đã tắt hiệu ứng trang chủ");
+    });
+  });
+  $("fxDensityRange")?.addEventListener("input", (e) => {
+    fxPrefs.density = Number(e.target.value) || 1;
+    saveFxPrefs();
+    applySeasonalFx();
+  });
+  $("fxSpeedRange")?.addEventListener("input", (e) => {
+    fxPrefs.speed = Number(e.target.value) || 1;
+    saveFxPrefs();
+    updateFxPanelUI();
+  });
+  $("fxThemeTintToggle")?.addEventListener("change", (e) => {
+    fxPrefs.themeTint = e.target.checked;
+    saveFxPrefs();
+    applySeasonalFx();
+  });
+  $("fxDecorToggle")?.addEventListener("change", (e) => {
+    fxPrefs.decor = e.target.checked;
+    saveFxPrefs();
+    renderSeasonDecor(fxActiveTheme);
+  });
+  $("fxCardFxToggle")?.addEventListener("change", (e) => {
+    fxPrefs.cardFx = e.target.checked;
+    saveFxPrefs();
+    document.body.classList.toggle("no-card-fx", !fxPrefs.cardFx);
+    toast(fxPrefs.cardFx ? "🔥 Đã bật hiệu ứng khung script Hot/Trending" : "Đã tắt hiệu ứng khung script");
+  });
+  $("fxResetBtn")?.addEventListener("click", () => {
+    fxPrefs = { ...FX_DEFAULTS, season: settings.defaultSeason || "auto" };
+    saveFxPrefs();
+    applySeasonalFx();
+    toast("↺ Đã đặt lại hiệu ứng về mặc định");
+  });
+
+  window.addEventListener("resize", () => {
+    if (fxResizeTimer) clearTimeout(fxResizeTimer);
+    fxResizeTimer = setTimeout(() => {
+      if (fxPrefs.enabled && fxActiveTheme !== "none") {
+        renderSeasonDecor(fxActiveTheme);
+        startSeasonCanvas(fxActiveTheme);
+      }
+    }, 220);
+  });
+}
+
 (async function boot() {
   ensureMyDeviceId();
   bindEvents();
   initListenTogetherSystem();
   await initData();
+  initSeasonalFxSystem();
   startIntroSequence(false);
 })();
