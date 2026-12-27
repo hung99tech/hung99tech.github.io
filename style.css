@@ -4957,3 +4957,19 @@ body[data-season-tint="meteor"] .hero .gradient-text {
 .room-pin-dialog input[type="text"] { font-size: 2rem; font-weight: 700; letter-spacing: 0.5em; text-align: center; padding: 10px 0 10px 0.5em; width: 100%; }
 .room-pin-error { color: var(--danger); font-size: 0.86rem; }
 .room-pin-actions { display: flex; justify-content: center; gap: 10px; }
+
+/* Điện thoại màn hình thấp (iPhone 6/7/8/SE): cho cuộn cả phòng để thấy Voice Chat */
+@media (max-width: 820px) and (max-height: 750px) {
+  #togetherModal.overlay-modal { padding: 0; }
+  #togetherModal .together-dialog { height: 100%; max-height: 100%; border-radius: 0; }
+  #togetherModal .tg-top-head p { display: none; }
+
+  #togetherModal .tg-room-view[data-mobile-room="voice"] { min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  #togetherModal .tg-room-view[data-mobile-room="voice"] > * { flex-shrink: 0; }
+  #togetherModal .tg-room-view[data-mobile-room="voice"] .tg-room-body,
+  #togetherModal .tg-room-view[data-mobile-room="voice"] .tg-voice-col { flex: none; overflow: visible; }
+  #togetherModal .tg-room-mobile-tabs { position: sticky; top: 0; z-index: 5; }
+
+  /* Tab Chat: ẩn thanh nhạc để khung tin nhắn đủ cao */
+  #togetherModal .tg-room-view[data-mobile-room="chat"] .tg-player-strip { display: none; }
+}
