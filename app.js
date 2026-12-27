@@ -2007,12 +2007,12 @@ function getHighlightBadgeMeta(fx) {
     featured: { label: "💎 NỔI BẬT", cls: "fx-ribbon-featured" },
     vip: { label: "⭐ VIP", cls: "fx-ribbon-vip" },
     new: { label: "✨ MỚI", cls: "fx-ribbon-new" },
-    snowcap: { label: "⛄ TUYẾT ĐỌNG", cls: "fx-ribbon-snowcap" },
-    frozen: { label: "🧊 ĐÓNG BĂNG", cls: "fx-ribbon-frozen" },
-    hacker: { label: "💻 HACKER", cls: "fx-ribbon-hacker" },
-    lights: { label: "💡 ĐÈN NHÁY", cls: "fx-ribbon-lights" },
-    ac: { label: "❄️ 16°C MÁT", cls: "fx-ribbon-ac" },
-    tet: { label: "🧧 TẾT ĐẾN", cls: "fx-ribbon-tet" },
+    snowcap: { label: "⛄ NOEL", cls: "fx-ribbon-snowcap" },
+    frozen: { label: "🧊 WINTER", cls: "fx-ribbon-frozen" },
+    hacker: { label: "💻 Hecker Lord", cls: "fx-ribbon-hacker" },
+    lights: { label: "💡 CREATION", cls: "fx-ribbon-lights" },
+    ac: { label: "❄️ Oi Ả", cls: "fx-ribbon-ac" },
+    tet: { label: "🧧 TẾT", cls: "fx-ribbon-tet" },
     rgb: { label: "🌈 RGB", cls: "fx-ribbon-rgb" }
   };
   return meta[fx] || null;
