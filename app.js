@@ -9,7 +9,7 @@ const FIREBASE_CONFIG = {
   memberEmailDomain: "members.predatore.app"
 };
 
-const APP_VERSION = "2.2.0";
+const APP_VERSION = "2.2.1";
 const PAGE_LOADED_AT = Date.now();
 
 const STORAGE = {
@@ -4484,15 +4484,12 @@ function startWelcomeNoticeFx(effectMode, type) {
 }
 
 function formatOfficialNoticeHtml(rawText) {
-  const safe = esc(String(rawText || "").replace(/
-/g, "
-"));
+  const safe = esc(String(rawText || "").replace(/\r\n/g, "\n"));
   const inlineFmt = (line) => line
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/(https?:\/\/[^\s<]+)/g, (u) => `<a href="${safeUrl(u)}" target="_blank" rel="noopener noreferrer">${u}</a>`);
 
-  const lines = safe.split("
-");
+  const lines = safe.split("\n");
   let out = "";
   let inList = false;
   for (const rawLine of lines) {
